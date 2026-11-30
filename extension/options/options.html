@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ebbtide settings</title>
+  <link rel="stylesheet" href="../theme.css">
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <main>
+    <h1>Ebbtide</h1>
+    <p class="dim" id="stats"></p>
+    <form id="form">
+      <fieldset>
+        <legend>When to unload</legend>
+        <div class="modes">
+          <label><input type="radio" name="mode" value="off"> <span><b>Off</b> Only when you ask</span></label>
+          <label><input type="radio" name="mode" value="gentle"> <span><b>Gentle</b> About 6 hours</span></label>
+          <label><input type="radio" name="mode" value="balanced"> <span><b>Balanced</b> About 4 hours</span></label>
+          <label><input type="radio" name="mode" value="maximum"> <span><b>Maximum</b> About 2 hours</span></label>
+          <label><input type="radio" name="mode" value="custom"> <span><b>Custom</b> You choose</span></label>
+        </div>
+        <label class="field" id="custom">Unload after <span><input type="number" name="customMinutes" min="1" max="10080"> minutes</span></label>
+        <p class="dim">Each tab's time is stretched or shortened by how you use it: current session, revisits, time spent, and links to what's on screen.</p>
+        <label class="field">Never sooner than <span><input type="number" name="minInactiveMinutes" min="1" max="1440"> minutes after use</span></label>
+        <label class="field">Keep at most <span><input type="number" name="maxLoaded" min="0" max="10000"> tabs loaded (0 for no limit)</span></label>
+        <label class="field">Unload up to <span><input type="number" name="batch" min="1" max="50"> tabs a minute</span></label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Sessions and time away</legend>
+        <label class="field">A new session starts after <span><input type="number" name="sessionGapMinutes" min="5" max="1440"> minutes without browsing</span></label>
+        <label class="field">Time away from the computer counts as <span><input type="number" name="awayPercent" min="0" max="100" step="5"> % of normal</span></label>
+      </fieldset>
+
+      <fieldset>
+        <legend>What to protect</legend>
+        <p class="dim">Tabs on screen, playing sound, in a call, or private are always protected.</p>
+        <label class="check"><input type="checkbox" name="protectPinned"> Pinned tabs</label>
+        <label class="check"><input type="checkbox" name="protectPdf"> PDFs</label>
+        <label class="check"><input type="checkbox" name="protectAttention"> Tabs asking for attention</label>
+        <label class="field">Tabs that played sound in the last <span><input type="number" name="audioGraceMinutes" min="0" max="1440"> minutes</span></label>
+        <label class="check"><input type="checkbox" name="protectForms"> Unsaved input</label>
+        <label class="check"><input type="checkbox" name="protectPausedMedia"> Media paused partway</label>
+        <div class="grant" id="web">
+          <p>The last two need access to the pages you visit. Nothing you type is stored or sent.</p>
+          <button type="button">Allow access</button>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Memory pressure</legend>
+        <p class="dim">Firefox doesn't let extensions see memory use. A small companion program can, and lets Ebbtide act earlier when your computer runs short.</p>
+        <label class="check"><input type="checkbox" name="usePressure"> Unload sooner under pressure</label>
+        <p id="memory"></p>
+        <div class="grant" id="native">
+          <p>Install the companion (see the README), then connect it.</p>
+          <button type="button">Connect</button>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Sites</legend>
+        <p class="dim">A site covers its subdomains. Add a path to narrow it, like <code>example.com/mail</code>.</p>
+        <div id="rules"></div>
+        <div class="field add">
+          <input type="text" id="pattern" placeholder="example.com" aria-label="Site" spellcheck="false">
+          <select id="kind" aria-label="What to do"><option value="keep">never unload</option><option value="after">unload after</option></select>
+          <span id="minutes-wrap" hidden><input type="number" id="minutes" min="1" max="10080" value="15" aria-label="Minutes"> minutes</span>
+          <button type="button" id="add">Add site</button>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>General</legend>
+        <label class="check"><input type="checkbox" name="showBadge"> Show the number of loaded tabs on the button</label>
+        <div class="row">
+          <button type="button" id="export">Export settings</button>
+          <button type="button" id="import">Import settings</button>
+          <input type="file" id="file" accept="application/json" hidden>
+        </div>
+      </fieldset>
+    </form>
+    <p id="status" role="status"></p>
+  </main>
+  <script type="module" src="options.js"></script>
+</body>
+</html>

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Ebbtide</title>
+  <link rel="stylesheet" href="../theme.css">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <div class="top">
+      <p><strong id="loaded">–</strong> <span id="of" class="dim"></span></p>
+      <button id="settings" class="plain">Settings</button>
+    </div>
+    <div id="strip" role="img"></div>
+    <p id="memory" class="dim" hidden></p>
+  </header>
+
+  <section id="sweep" aria-label="Unload by level">
+    <div class="row">
+      <label for="scope" class="dim">Unload from</label>
+      <select id="scope"></select>
+    </div>
+    <div id="depths" role="radiogroup" aria-label="How deep"></div>
+    <p id="what" class="dim"></p>
+    <div class="row">
+      <button id="go" class="primary" disabled>Unload</button>
+      <button id="undo" class="plain" hidden></button>
+    </div>
+    <p id="status" role="status"></p>
+  </section>
+
+  <section id="list">
+    <div class="row">
+      <label for="group" class="dim">Tabs by</label>
+      <select id="group">
+        <option value="level">level</option>
+        <option value="session">session</option>
+        <option value="site">site</option>
+      </select>
+    </div>
+    <div id="tabs"></div>
+  </section>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,39 @@
+{
+  "manifest_version": 3,
+  "name": "Ebbtide",
+  "version": "0.1.0",
+  "description": "Memory management for people with too many tabs. Grades tabs by how you use them and unloads the ones you have left behind.",
+  "homepage_url": "https://github.com/akhilsrinivasp/ebbtide",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "ebbtide@akhilsrinivasp.github.io",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": { "required": ["none"] }
+    }
+  },
+  "icons": { "48": "icons/ebbtide.svg", "96": "icons/ebbtide.svg" },
+  "background": { "scripts": ["background.js"], "type": "module" },
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data:; object-src 'none'; connect-src 'self'"
+  },
+  "action": {
+    "default_title": "Ebbtide",
+    "default_popup": "popup/popup.html",
+    "default_icon": "icons/ebbtide.svg",
+    "default_area": "navbar"
+  },
+  "options_ui": { "page": "options/options.html", "open_in_tab": true },
+  "permissions": ["alarms", "idle", "menus", "scripting", "storage", "tabGroups", "tabs"],
+  "optional_permissions": ["nativeMessaging"],
+  "optional_host_permissions": ["<all_urls>"],
+  "commands": {
+    "sweep": {
+      "suggested_key": { "default": "Alt+Shift+E" },
+      "description": "Unload cool, cold and stale tabs"
+    },
+    "unload-current": {
+      "suggested_key": { "default": "Alt+Shift+U" },
+      "description": "Unload the current tab"
+    }
+  }
+}

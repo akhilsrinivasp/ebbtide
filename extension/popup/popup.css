@@ -1,0 +1,34 @@
+body { width: 400px; max-height: 600px; overflow-y: auto; }
+p { margin: 0; }
+header, section { padding: 12px 14px; }
+section { border-top: 1px solid var(--line); background: var(--panel); }
+.top, .row { display: flex; align-items: center; gap: 8px; }
+.top { justify-content: space-between; }
+#loaded { font-size: 22px; font-variant-numeric: tabular-nums; }
+.top .plain { margin-right: -9px; }
+#strip { display: flex; gap: 2px; height: 10px; margin: 8px 0 6px; border-radius: 5px; overflow: hidden; background: var(--line); }
+#strip span { background: var(--c); min-width: 3px; }
+#memory.alert { color: var(--warn); }
+#scope { flex: 1; min-width: 0; }
+#depths { display: grid; grid-template-columns: repeat(5, 1fr); margin: 10px 0 6px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+#depths button { border: 0; border-radius: 0; background: none; padding: 7px 0 6px; line-height: 1.25; }
+#depths button + button { border-left: 1px solid var(--line); }
+#depths button[aria-checked="true"] { background: var(--accent); color: var(--on-accent); }
+#depths :focus-visible { outline-offset: -3px; }
+#depths b { display: block; font-size: 15px; font-variant-numeric: tabular-nums; }
+#depths small { font-size: 11px; }
+#what { min-height: 2.9em; margin-bottom: 8px; }
+#go { flex: 1; }
+#status:not(:empty) { margin-top: 8px; }
+#tabs h2 { display: flex; align-items: center; gap: 6px; margin: 12px 0 2px; font-size: 12px; font-weight: 600; }
+#tabs h2 i { width: 9px; height: 9px; border-radius: 50%; background: var(--c); }
+.tab { display: flex; align-items: center; gap: 8px; margin: 0 -8px; padding: 4px 8px; border-radius: 6px; }
+.tab:hover, .tab:focus-within { background: var(--hover); }
+.tab .icon { flex: none; width: 16px; height: 16px; border-radius: 3px; object-fit: contain; text-align: center; font-size: 10px; line-height: 16px; background: var(--line); text-transform: uppercase; }
+.tab img.icon { background: none; }
+.tab .text { flex: 1; min-width: 0; padding: 0; border: 0; background: none; text-align: left; }
+.tab .text:hover { background: none !important; }
+.tab .text span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab .text .dim { font-size: 11px; }
+.tab.unloaded .title { color: var(--dim); }
+.tab .act { padding: 2px 7px; font-size: 11px; }
