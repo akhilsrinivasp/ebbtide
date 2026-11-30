@@ -1,0 +1,6 @@
+# Pinned so that reviewers rebuild byte-identical WebAssembly.
+[toolchain]
+channel = "1.87.0"
+profile = "minimal"
+components = ["clippy", "rustfmt"]
+targets = ["wasm32-unknown-unknown"]

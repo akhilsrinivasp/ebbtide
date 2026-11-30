@@ -7,13 +7,14 @@ permissions:
   contents: read
 jobs:
   check:
-    runs-on: ubuntu-latest
+    # What Mozilla's reviewers build on.
+    runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
-      - run: rustup toolchain install stable --profile minimal -c clippy,rustfmt -t wasm32-unknown-unknown && rustup default stable
+      - run: rustup toolchain install 1.87.0 --profile minimal -c clippy,rustfmt -t wasm32-unknown-unknown
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       - run: cargo install wasm-bindgen-cli --version 0.2.106 --locked
-      - run: ./scripts/build.sh
+      - run: ./scripts/build.sh && (cd dist/extension && sha256sum pkg/*)
       - run: npx --yes addons-linter@latest dist/extension

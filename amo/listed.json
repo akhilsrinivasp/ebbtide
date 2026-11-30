@@ -1,0 +1,28 @@
+{
+  "name": {
+    "en-US": "Ebbtide"
+  },
+  "slug": "ebbtide",
+  "summary": {
+    "en-US": "Memory management for people with too many tabs. Grades tabs by how you use them and unloads the ones you have left behind."
+  },
+  "description": {
+    "en-US": "Ebbtide keeps Firefox's memory use down by unloading tabs you have left behind. Unloaded tabs stay in the tab strip and reload when you click them.\n\n- Every tab has a level, from active to stale, based on how long ago you used it, how often you return to it, how long you spent there, and which session you used it in.\n- Gentle, Balanced, Maximum or your own timing. Time away from the computer counts for less.\n- Unload by level, window or session from the popup, and undo it.\n- Never unloads tabs that are on screen, playing sound, using your camera, microphone or screen, private, or on sites you keep. Pinned tabs are left alone unless you ask.\n- Optional protection for unsaved input and paused media.\n\nNo telemetry, no network access. Nothing leaves your computer. The policy engine is written in Rust; the source is on GitHub."
+  },
+  "homepage": {
+    "en-US": "https://github.com/akhilsrinivasp/ebbtide"
+  },
+  "support_url": {
+    "en-US": "https://github.com/akhilsrinivasp/ebbtide/issues"
+  },
+  "categories": [
+    "tabs"
+  ],
+  "version": {
+    "license": "MIT",
+    "compatibility": [
+      "firefox"
+    ],
+    "approval_notes": "The only generated files are pkg/ebbtide_wasm.js and pkg/ebbtide_wasm_bg.wasm: Rust compiled to WebAssembly, with bindings from wasm-bindgen. Everything else is copied from extension/ unchanged.\n\nBUILD: see BUILD.md in the source archive. In short: install rustup, then run\n  cargo install wasm-bindgen-cli --version 0.2.106 --locked\n  ./scripts/build.sh\nThe Rust version is pinned by rust-toolchain.toml. Output is dist/extension.\n\nPERMISSIONS\n- scripting with optional <all_urls>: off until the user presses \"Allow access\" in settings. probe.js records which fields were typed in, not their contents, so a tab with unsaved input is not unloaded. Nothing is stored or transmitted.\n- optional nativeMessaging: off until the user presses \"Connect\". Talks to an optional open-source companion (crates/host) that reports system memory. The add-on works fully without it.\n- The add-on makes no network requests.\n\nTO TEST: open a few tabs, open the popup, choose Drain, press Unload. No account is needed."
+  }
+}

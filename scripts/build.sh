@@ -11,15 +11,17 @@ if [[ "$have" != "$want" ]]; then
   exit 1
 fi
 
-# Keep this machine's paths out of the binary's panic messages.
-export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/home --remap-path-prefix=$PWD=/src"
-cargo build --release --locked -p ebbtide-wasm --target wasm32-unknown-unknown
+export EBBTIDE_ROOT=$PWD
+export RUSTC_WRAPPER=$PWD/scripts/rustc-remap.sh
+unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
+cargo build --release --locked -p ebbtide-wasm --target wasm32-unknown-unknown \
+  --target-dir target/extension
 
 rm -rf dist/extension
 mkdir -p dist
 cp -R extension dist/extension
 wasm-bindgen --target web --no-typescript --out-dir dist/extension/pkg \
-  target/wasm32-unknown-unknown/release/ebbtide_wasm.wasm
+  target/extension/wasm32-unknown-unknown/release/ebbtide_wasm.wasm
 rm -f dist/extension/pkg/.gitignore dist/extension/pkg/package.json
 find dist/extension -name .DS_Store -delete
 

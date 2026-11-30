@@ -96,6 +96,9 @@ ebbtide-host install
 
 Then press **Connect** in settings. `ebbtide-host uninstall` unregisters it.
 
+To submit to Mozilla: `scripts/sign.sh listed` or `unlisted`. Reviewers' build
+steps are in [BUILD.md](BUILD.md).
+
 ## Test
 
 ```sh
