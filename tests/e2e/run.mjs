@@ -1,9 +1,11 @@
+// Needs the companion built too: cargo build -p ebbtide-host
 // Drives the built extension in a real, throwaway Firefox profile.
 //   ../../scripts/build.sh && npm ci && npm test
 // FIREFOX points at a Firefox binary, if not the default one.
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { Builder, By, until } from "selenium-webdriver";
 import firefox from "selenium-webdriver/firefox.js";
 
@@ -61,6 +63,15 @@ const closeOthers = () => ext(async () => {
   await browser.tabs.update(me.id, { active: true });
   await browser.tabs.remove((await browser.tabs.query({})).filter(t => t.id !== me.id).map(t => t.id));
 });
+/** Runs a function body in Firefox's own context; `done` ends it. */
+async function chrome(body, ...args) {
+  await d.setContext(firefox.Context.CHROME);
+  try {
+    return await d.executeAsyncScript(`const done = arguments[arguments.length - 1]; ${body}`, ...args);
+  } finally {
+    await d.setContext(firefox.Context.CONTENT);
+  }
+}
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 /** Opens a page with WebDriver and returns its handle and tab id. */
@@ -202,7 +213,7 @@ try {
   });
 
   await test("the timer unloads by itself, and state survives suspension", async () => {
-    await set({ rules: [{ pattern: "127.0.0.1", action: { kind: "after", minutes: 1 } }] });
+    await set({ awayWeight: 1, rules: [{ pattern: "127.0.0.1", action: { kind: "after", minutes: 1 } }] });
     const { id } = await open("/plain?auto");
     await back();
     await ext(async id => browser.runtime.sendMessage({ cmd: "lock", id, locked: false }), id);
@@ -226,6 +237,99 @@ try {
     }
     assert.equal((await ext(async () => browser.runtime.sendMessage({ cmd: "report" }))).stats.auto, 1);
     await set({ rules: [] });
+  });
+
+  await test("turning the add-on off and on keeps the timer and menus", async () => {
+    await d.switchTo().window(home);
+    await d.switchTo().newWindow("tab");
+    const next = await d.getWindowHandle();
+    await chrome(
+      `const { AddonManager } = ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs");
+       AddonManager.getAddonByID(arguments[0]).then(async a => { await a.disable(); await a.enable(); }).then(done, done);`,
+      ID
+    );
+    await sleep(2000);
+    // Disabling closed the extension's own tab.
+    await d.switchTo().window(next);
+    await d.get(`${EXT}/options/options.html`);
+    home = next;
+    await report();
+    assert.deepEqual(await ext(async () => (await browser.alarms.getAll()).map(a => a.name)), ["tick"]);
+    const menus = await ext(async () => browser.menus.update("unload-tab", {}).then(() => "ok", String));
+    assert.equal(menus, "ok");
+  });
+
+  await test("the companion reports memory, and yellow and red unload sooner", async () => {
+    // Point this Firefox alone at a temporary manifest; nothing is installed.
+    const dir = mkdtempSync(tmpdir() + "/ebbtide-");
+    mkdirSync(dir + "/NativeMessagingHosts");
+    const use = path =>
+      writeFileSync(
+        dir + "/NativeMessagingHosts/ebbtide_host.json",
+        JSON.stringify({ name: "ebbtide_host", description: "test", path, type: "stdio", allowed_extensions: [ID] })
+      );
+    await chrome(
+      `const f = Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
+       f.initWithPath(arguments[0]);
+       try { Services.dirsvc.undefine("XREUserNativeManifests"); } catch {}
+       Services.dirsvc.set("XREUserNativeManifests", f);
+       done();`,
+      dir
+    );
+    const real = root + "target/debug/ebbtide-host";
+    assert.ok(existsSync(real), "cargo build -p ebbtide-host first");
+    use(real);
+    await d.switchTo().window(home);
+    await d.get(`${EXT}/popup/popup.html`);
+    const connect = await d.wait(until.elementLocated(By.css("#connect:not([hidden])")), 5000);
+    assert.equal(await connect.getText(), "Memory pressure not connected");
+    await d.get(`${EXT}/options/options.html`);
+    const button = await d.wait(until.elementLocated(By.css("#native button")), 5000);
+    await d.wait(until.elementIsVisible(button), 5000);
+    await button.click();
+    await d.wait(until.elementTextContains(d.findElement(By.id("memory")), "Connected."), 8000);
+    const m = (await report()).memory;
+    console.log(`     companion: ${JSON.stringify(m)}`);
+    assert.ok(m.browser > 100 * 2 ** 20 && m.browserProcesses > 1 && m.available < m.total);
+
+    for (const pressure of ["elevated", "critical"]) {
+      const stub = `${dir}/stub-${pressure}`;
+      writeFileSync(
+        stub,
+        `#!${process.execPath}
+const b = Buffer.from(JSON.stringify({ total: 2, available: 1, browser: 1, browserProcesses: 1, pressure: "${pressure}" }));
+const n = Buffer.alloc(4); n.writeUInt32LE(b.length);
+process.stdin.once("data", () => process.stdout.write(Buffer.concat([n, b]), () => process.exit()));
+`,
+        { mode: 0o755 }
+      );
+      use(stub);
+      // Balanced would wait hours.
+      // Count time the same whether or not anyone is at this machine.
+      await set({ mode: "balanced", minInactiveMinutes: 1, pressureMinutes: 1, awayWeight: 1 });
+      const { id } = await open(`/plain?${pressure}`);
+      await back();
+      const deadline = Date.now() + 200_000;
+      while (!(await discarded(id))) {
+        if (Date.now() > deadline) {
+          const r = await report();
+          const state = JSON.stringify({ memory: r.memory, tab: r.tabs.find(t => t.id === id) });
+          assert.fail(`not unloaded under ${pressure}: ${state}`);
+        }
+        await sleep(5000);
+      }
+      assert.equal((await report()).pressure, pressure);
+    }
+
+    // A companion that hangs costs one timeout, not the whole extension.
+    const hung = `${dir}/stub-hung`;
+    writeFileSync(hung, `#!${process.execPath}\nprocess.stdin.resume();\nsetInterval(() => {}, 1000);\n`, { mode: 0o755 });
+    use(hung);
+    const started = Date.now();
+    assert.equal(await ext(async () => browser.runtime.sendMessage({ cmd: "memory" })), null);
+    await report();
+    assert.ok(Date.now() - started < 15_000);
+    await set({ minInactiveMinutes: 10, pressureMinutes: 20, awayWeight: 0.25, usePressure: false });
   });
 
   await test("unloading gives memory back", async () => {

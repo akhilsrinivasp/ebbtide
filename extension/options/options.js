@@ -60,7 +60,7 @@ form.addEventListener("change", ({ target: t }) => {
   if (t.type === "number" && !t.validity.valid) t.value = Math.min(t.max, Math.max(t.min, Math.round(t.valueAsNumber) || 0));
   if (t.type === "number" && t.value === "") return fill();
   if (t.name === "awayPercent") save({ awayWeight: t.valueAsNumber / 100 });
-  else if (t.type === "checkbox") save({ [t.name]: t.checked });
+  else if (t.type === "checkbox") save({ [t.name]: t.checked }).then(showAccess);
   else if (t.type === "number") save({ [t.name]: t.valueAsNumber });
   else save({ [t.name]: t.value });
 });
@@ -92,11 +92,12 @@ async function showAccess() {
   $("web").hidden = await browser.permissions.contains(WEB);
   const native = await browser.permissions.contains(NATIVE);
   $("native").hidden = native;
-  if (!native) return;
+  if (!native || !settings.usePressure) return void ($("memory").textContent = "");
+  $("memory").textContent = "Connecting…";
   const m = await send("memory");
   $("memory").textContent = m
     ? `Connected. Pressure is ${m.pressure}.`
-    : settings.usePressure ? "Allowed, but the companion isn't answering. Is it installed?" : "";
+    : "Allowed, but the companion isn't answering. Is it installed?";
 }
 
 $("export").addEventListener("click", () => {

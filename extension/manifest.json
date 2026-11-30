@@ -1,13 +1,13 @@
 {
   "manifest_version": 3,
   "name": "Ebbtide",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Memory management for people with too many tabs. Grades tabs by how you use them and unloads the ones you have left behind.",
   "homepage_url": "https://github.com/akhilsrinivasp/ebbtide",
   "browser_specific_settings": {
     "gecko": {
       "id": "ebbtide@akhilsrinivasp.github.io",
-      "strict_min_version": "140.0",
+      "strict_min_version": "142.0",
       "data_collection_permissions": { "required": ["none"] }
     }
   },

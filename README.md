@@ -15,8 +15,8 @@ sets its level.
 |---|---|---|
 | Active | – | On screen, including both halves of a split view |
 | Warm | under 25%, or under 10 minutes idle | |
-| Cool | 25–60% | Unloaded under critical memory pressure |
-| Cold | 60–100% | Unloaded under elevated pressure |
+| Cool | 25–60% | |
+| Cold | 60–100% | |
 | Stale | 100% | Unloaded by the timer |
 | Unloaded | – | |
 
@@ -32,6 +32,11 @@ viewing (up to 1.5×), and being in the working set: the same group as the tab o
 screen, or linked to it by opener (2×). It shrinks for tabs never viewed (0.75×)
 and collapsed groups (0.5×). The total stays within 0.25× to 4×. Selecting a tab
 for under two seconds doesn't count as using it.
+
+**Memory pressure.** With the companion below, tabs go after 20 minutes idle when
+the system reports raised pressure (yellow in Activity Monitor; 30 for the working
+set), and after 10 when it is critical (red). Without it, Ebbtide cannot see
+pressure, and the popup says so.
 
 **Limits.** You can also cap how many tabs stay loaded. The coldest go first.
 

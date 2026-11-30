@@ -32,3 +32,4 @@ section { border-top: 1px solid var(--line); background: var(--panel); }
 .tab .text .dim { font-size: 11px; }
 .tab.unloaded .title { color: var(--dim); }
 .tab .act { padding: 2px 7px; font-size: 11px; }
+#connect { margin-left: -9px; text-align: left; }

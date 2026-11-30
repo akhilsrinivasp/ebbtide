@@ -144,7 +144,7 @@ pub struct TabReport {
     /// Weighted milliseconds since use.
     pub idle: f64,
     pub allowance: f64,
-    /// Milliseconds of use until it goes stale.
+    /// Milliseconds of use until the timer takes it, at the current pressure.
     pub due_in: f64,
     pub used_at: i64,
     pub session: u32,
@@ -330,35 +330,31 @@ impl Engine {
         let tabs = self.grade(world, now);
         let unload = match trigger {
             Trigger::Sweep { depth } => sweep(&tabs, *depth, scope),
-            Trigger::Auto => self.auto(&tabs, world.pressure),
+            Trigger::Auto => self.auto(&tabs),
         };
         Plan { unload }
     }
 
-    fn auto(&self, tabs: &[TabReport], pressure: Pressure) -> Vec<TabId> {
+    fn auto(&self, tabs: &[TabReport]) -> Vec<TabId> {
         let s = &self.settings;
         if s.mode == Mode::Off {
             return Vec::new();
         }
-        let due = match pressure {
-            Pressure::Elevated if s.use_pressure => Level::Cold,
-            Pressure::Critical if s.use_pressure => Level::Cool,
-            _ => Level::Stale,
-        };
         let candidates: Vec<&TabReport> = coldest_first(tabs)
             .into_iter()
             .filter(|t| !t.blocked(false) && t.idle >= t.floor)
             .collect();
-        let due_count = candidates.iter().filter(|t| t.level >= due).count();
         let loaded = tabs.iter().filter(|t| t.level != Level::Unloaded).count();
         let over_budget = match s.max_loaded as usize {
             0 => 0,
             max => loaded.saturating_sub(max),
         };
-        // Sorted by ratio, so the due tabs are a prefix.
-        candidates
-            .into_iter()
-            .take(due_count.max(over_budget).min(s.batch as usize))
+        // Due tabs first, then the coldest others if still over budget.
+        let (due, others): (Vec<_>, Vec<_>) = candidates.into_iter().partition(|t| t.due_in <= 0.0);
+        let extra = over_budget.saturating_sub(due.len());
+        due.into_iter()
+            .chain(others.into_iter().take(extra))
+            .take(s.batch as usize)
             .map(|t| t.id)
             .collect()
     }
@@ -580,7 +576,8 @@ impl Engine {
             ratio,
             idle,
             allowance,
-            due_in: (allowance.max(floor) - idle).max(0.0),
+            due_in: (self.limit(allowance, floor, working_set, rule, world.pressure) - idle)
+                .max(0.0),
             used_at: r.used_at,
             session: r.session,
             revisits: r.revisits,
@@ -593,6 +590,31 @@ impl Engine {
             window: tab.window_id,
             group: tab.group(),
         }
+    }
+
+    /// Idle time at which the timer takes a tab. Memory pressure brings it
+    /// forward, but never inside the floor, and never against a site's own time.
+    fn limit(
+        &self,
+        allowance: f64,
+        floor: f64,
+        working_set: bool,
+        rule: Option<&RuleAction>,
+        pressure: Pressure,
+    ) -> f64 {
+        let limit = allowance.max(floor);
+        if !self.settings.use_pressure || matches!(rule, Some(RuleAction::After { .. })) {
+            return limit;
+        }
+        let pressed = match pressure {
+            Pressure::Normal => return limit,
+            Pressure::Elevated => {
+                let working = if working_set { 1.5 } else { 1.0 };
+                (self.settings.pressure_minutes as i64 * MINUTE) as f64 * working
+            }
+            Pressure::Critical => 0.0,
+        };
+        limit.min(pressed.max(floor))
     }
 
     /// How much longer or shorter than the mode's allowance this tab gets.

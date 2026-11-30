@@ -9,8 +9,10 @@ import init, { Ebbtide } from "./pkg/ebbtide_wasm.js";
 const TICK = "tick";
 const AWAY_AFTER_SECONDS = 120;
 const PROBE_TIMEOUT = 1000;
+const COMPANION_TIMEOUT = 5000;
 const PARALLEL = 5;
 const HOST = "ebbtide_host";
+const PRESSURES = ["normal", "elevated", "critical"];
 const WEB = { origins: ["<all_urls>"] };
 const NATIVE = { permissions: ["nativeMessaging"] };
 
@@ -43,6 +45,10 @@ async function boot() {
   );
   memory = session.memory ?? null;
   event({ type: "presence", present: presence === "active" });
+  // Not only on install and start-up: neither happens when the add-on is turned
+  // off and on again, which clears alarms and menus.
+  await ensureAlarm();
+  await browser.menus.update("unload-tab", {}).catch(createMenus);
 }
 
 // --- engine access ---
@@ -235,12 +241,20 @@ async function badge() {
 
 async function readMemory() {
   if (!settings().usePressure || !(await browser.permissions.contains(NATIVE))) return null;
+  // Everything waits its turn behind this, so a companion that hangs must not.
+  let timer;
+  const timeout = new Promise(resolve => {
+    timer = setTimeout(resolve, COMPANION_TIMEOUT, null);
+  });
   try {
     // Absent until the optional permission is granted.
-    const reply = await browser.runtime.sendNativeMessage(HOST, { cmd: "memory" });
-    return typeof reply?.pressure === "string" ? reply : null;
+    const ask = browser.runtime.sendNativeMessage(HOST, { cmd: "memory" });
+    const reply = await Promise.race([ask, timeout]);
+    return PRESSURES.includes(reply?.pressure) ? reply : null;
   } catch {
     return null; // Not installed.
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -297,10 +311,11 @@ const requests = {
       depth => plan({ ...world, probes }, { kind: "sweep", depth }, scope).length
     );
     saveSoon();
-    const [{ lastBatch = [] }, { stats = { auto: 0, manual: 0 } }, formAccess] = await Promise.all([
+    const [{ lastBatch = [] }, { stats = { auto: 0, manual: 0 } }, formAccess, nativeAccess] = await Promise.all([
       browser.storage.session.get("lastBatch"),
       browser.storage.local.get("stats"),
       browser.permissions.contains(WEB),
+      browser.permissions.contains(NATIVE),
     ]);
     const open = new Map(world.tabs.map(t => [t.id, t]));
     return {
@@ -314,6 +329,7 @@ const requests = {
       stats,
       memory,
       formAccess,
+      nativeAccess,
     };
   },
   sweep: ({ depth, scope }) => execute({ kind: "sweep", depth }, scope),
@@ -391,12 +407,12 @@ async function selection(tab) {
 browser.runtime.onInstalled.addListener(() =>
   serial(async () => {
     await createMenus();
-    await ensureAlarm();
     await watchForms();
     await badge();
   })
 );
-browser.runtime.onStartup.addListener(() => serial(ensureAlarm));
+// Wakes the page, so that boot() runs.
+browser.runtime.onStartup.addListener(() => serial(badge));
 
 browser.alarms.onAlarm.addListener(a => a.name === TICK && serial(tick));
 

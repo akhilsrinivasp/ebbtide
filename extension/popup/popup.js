@@ -58,6 +58,11 @@ function renderStrip() {
 function renderMemory() {
   const m = report.memory;
   $("memory").hidden = !m;
+  // Without the companion, pressure is unknown, not normal. Say so.
+  $("connect").hidden = Boolean(m) || !report.settings.usePressure;
+  $("connect").textContent = report.nativeAccess
+    ? "Memory companion not answering"
+    : "Memory pressure not connected";
   if (!m) return;
   const gb = b => `${(b / 2 ** 30).toFixed(1)} GB`;
   $("memory").textContent = `Firefox about ${gb(m.browser)} · ${gb(m.available)} of ${gb(m.total)} free · pressure ${m.pressure}`;
@@ -196,7 +201,9 @@ $("go").addEventListener("click", () => busy(async () => say(await send("sweep",
 $("undo").addEventListener("click", () => busy(() => send("undo")));
 $("scope").addEventListener("change", () => busy(async () => { scope = JSON.parse($("scope").value); }));
 $("group").addEventListener("change", () => { remember("group", $("group").value); renderTabs(); });
-$("settings").addEventListener("click", () => { browser.runtime.openOptionsPage(); window.close(); });
+for (const id of ["settings", "connect"]) {
+  $(id).addEventListener("click", () => { browser.runtime.openOptionsPage(); window.close(); });
+}
 $("depths").addEventListener("keydown", e => {
   const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
   if (!step) return;

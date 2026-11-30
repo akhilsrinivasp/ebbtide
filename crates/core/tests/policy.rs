@@ -372,17 +372,73 @@ fn collapsed_groups_go_sooner() {
 }
 
 #[test]
-fn pressure_lowers_the_bar() {
-    let mut s = Sim::new(2);
-    s.run(2 * HOUR); // 2 / 4.5 = cool
-    assert_eq!(s.tab(1).level, Level::Cool);
-    assert!(s.auto().is_empty());
+fn pressure_brings_unloading_forward() {
+    for (pressure, minutes) in [(Pressure::Elevated, 20), (Pressure::Critical, 10)] {
+        let mut s = Sim::new(2);
+        s.w.pressure = pressure;
+        s.run((minutes - 1) * MINUTE);
+        assert!(s.auto().is_empty(), "{pressure:?} too soon");
+        assert_eq!(s.tab(1).due_in, MINUTE as f64);
+        s.run(MINUTE);
+        assert_eq!(s.auto(), [1], "{pressure:?}");
+        // Relief, or opting out, takes it off the list again.
+        s.e.settings.use_pressure = false;
+        assert!(s.auto().is_empty());
+        s.e.settings.use_pressure = true;
+        s.w.pressure = Pressure::Normal;
+        assert!(s.auto().is_empty());
+    }
+}
+
+#[test]
+fn under_elevated_pressure_the_working_set_lasts_longer() {
+    let mut s = Sim::new(3);
+    s.at(1).opener_tab_id = Some(0);
     s.w.pressure = Pressure::Elevated;
-    assert!(s.auto().is_empty());
+    s.run(29 * MINUTE);
+    assert_eq!(s.auto(), [2]);
+    s.run(MINUTE);
+    assert_eq!(s.auto().len(), 2);
+}
+
+#[test]
+fn pressure_respects_protection_and_site_times() {
+    let rule = Rule {
+        pattern: "site2.example".into(),
+        action: RuleAction::After { minutes: 120 },
+    };
+    let mut s = Sim::with(
+        Settings {
+            rules: vec![rule],
+            ..Settings::default()
+        },
+        4,
+    );
+    s.at(1).pinned = true;
     s.w.pressure = Pressure::Critical;
+    s.run(HOUR);
+    assert_eq!(s.auto(), [3]);
+}
+
+#[test]
+fn pressure_never_delays_a_shorter_mode() {
+    let cfg = Settings {
+        mode: Mode::Custom,
+        custom_minutes: 10,
+        pressure_minutes: 600,
+        ..Settings::default()
+    };
+    let mut s = Sim::with(cfg, 2);
+    s.run(15 * MINUTE);
     assert_eq!(s.auto(), [1]);
-    s.e.settings.use_pressure = false;
-    assert!(s.auto().is_empty());
+    s.w.pressure = Pressure::Elevated;
+    assert_eq!(s.auto(), [1]);
+}
+
+#[test]
+fn older_saved_settings_gain_the_new_default() {
+    let s: Settings = serde_json::from_str(r#"{"mode":"gentle"}"#).unwrap();
+    assert_eq!(s.pressure_minutes, 20);
 }
 
 #[test]
