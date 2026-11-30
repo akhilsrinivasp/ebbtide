@@ -1,4 +1,9 @@
-body { width: 400px; max-height: 600px; overflow-y: auto; }
+/* Only the tab list scrolls. If the page did, a scrollbar that takes up space
+   would leave less than the body's width and scroll it sideways too. 600px is
+   the tallest popup Firefox allows. */
+body { display: flex; flex-direction: column; width: 400px; max-height: 600px; overflow: hidden; }
+header, #sweep { flex: none; }
+#list { display: flex; flex-direction: column; min-height: 0; padding-bottom: 0; }
 p { margin: 0; }
 header, section { padding: 12px 14px; }
 section { border-top: 1px solid var(--line); background: var(--panel); }
@@ -20,6 +25,7 @@ section { border-top: 1px solid var(--line); background: var(--panel); }
 #what { min-height: 2.9em; margin-bottom: 8px; }
 #go { flex: 1; }
 #status:not(:empty) { margin-top: 8px; }
+#tabs { min-height: 0; margin: 0 -14px; padding: 0 14px 12px; overflow: hidden auto; }
 #tabs h2 { display: flex; align-items: center; gap: 6px; margin: 12px 0 2px; font-size: 12px; font-weight: 600; }
 #tabs h2 i { width: 9px; height: 9px; border-radius: 50%; background: var(--c); }
 .tab { display: flex; align-items: center; gap: 8px; margin: 0 -8px; padding: 4px 8px; border-radius: 6px; }

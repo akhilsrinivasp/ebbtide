@@ -35,6 +35,9 @@ const options = new firefox.Options()
   .setPreference("extensions.webextOptionalPermissionPrompts", false)
   .setPreference("extensions.background.idle.timeout", 30000)
   .setPreference("dom.disable_beforeunload", false)
+  // Scrollbars that take up space, as with a mouse on macOS.
+  .setPreference("ui.useOverlayScrollbars", 0)
+  .setPreference("extensions.openPopupWithoutUserGesture.enabled", true)
   .addArguments("-headless", "--width=1200", "--height=900");
 if (process.env.FIREFOX) options.setBinary(process.env.FIREFOX);
 const d = await new Builder().forBrowser("firefox").setFirefoxOptions(options)
@@ -372,6 +375,38 @@ process.stdin.once("data", () => process.stdout.write(Buffer.concat([n, b]), () 
       await d.findElement(By.css(`#group option[value=${by}]`)).click();
       assert.ok((await d.findElements(By.css(".tab"))).length >= 5);
     }
+  });
+
+  await test("the toolbar popup never scrolls sideways", async () => {
+    await ext(async url => {
+      for (let i = 0; i < 25; i++) await browser.tabs.create({ url: `${url}/plain?long-title-${i}`, active: false });
+    }, base);
+    const size = await ext(async () => {
+      await browser.action.openPopup();
+      for (let i = 0; i < 50; i++) {
+        await new Promise(r => setTimeout(r, 100));
+        const [view] = browser.extension.getViews({ type: "popup" });
+        if (view?.document.querySelectorAll(".tab").length >= 25) break;
+      }
+      await new Promise(r => setTimeout(r, 1000));
+      const [view] = browser.extension.getViews({ type: "popup" });
+      const doc = view.document.documentElement;
+      const list = view.document.getElementById("tabs");
+      const edge = Math.max(...[...view.document.querySelectorAll("button, select")].map(e => e.getBoundingClientRect().right));
+      const r = {
+        page: [doc.scrollWidth, doc.clientWidth], inner: [view.innerWidth, view.innerHeight],
+        pageHeight: [doc.scrollHeight, doc.clientHeight],
+        list: [list.scrollWidth, list.clientWidth, list.scrollHeight, list.clientHeight], edge,
+      };
+      view.close();
+      return r;
+    });
+    console.log(`     ${JSON.stringify(size)}`);
+    assert.ok(size.page[0] <= size.page[1], "the page is wider than its view");
+    assert.ok(size.list[0] <= size.list[1], "the list is wider than its view");
+    assert.ok(size.edge <= size.page[1], "a control is cut off");
+    assert.ok(size.list[2] > size.list[3], "the list scrolls");
+    assert.ok(size.pageHeight[0] <= size.pageHeight[1], "the page itself does not");
   });
 
   await test("the settings page saves and reloads", async () => {
