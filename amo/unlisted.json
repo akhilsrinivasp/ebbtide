@@ -5,7 +5,7 @@
     ],
     "approval_notes": "The only generated files are pkg/ebbtide_wasm.js and pkg/ebbtide_wasm_bg.wasm: Rust compiled to WebAssembly, with bindings from wasm-bindgen. Everything else is copied from extension/ unchanged.\n\nBUILD: see BUILD.md in the source archive. In short: install rustup, then run\n  cargo install wasm-bindgen-cli --version 0.2.106 --locked\n  ./scripts/build.sh\nThe Rust version is pinned by rust-toolchain.toml. Output is dist/extension.\n\nPERMISSIONS\n- scripting with optional <all_urls>: off until the user presses \"Allow access\" in settings. probe.js records which fields were typed in, not their contents, so a tab with unsaved input is not unloaded. Nothing is stored or transmitted.\n- optional nativeMessaging: off until the user presses \"Connect\". Talks to an optional open-source companion (crates/host) that reports system memory. The add-on works fully without it.\n- The add-on makes no network requests.\n\nTO TEST: open a few tabs, open the popup, choose Drain, press Unload. No account is needed.",
     "release_notes": {
-      "en-US": "Acts much sooner under memory pressure. Fixes automatic unloading stopping after the add-on is turned off and on. The popup now says when memory pressure is not connected."
+      "en-US": "Acts much sooner under memory pressure. Fixes automatic unloading stopping after the add-on is turned off and on. Fixes the popup scrolling sideways. The popup now says when memory pressure is not connected."
     }
   }
 }
