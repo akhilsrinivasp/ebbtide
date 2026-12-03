@@ -74,6 +74,17 @@ Nothing leaves your computer. There is no telemetry and no network access.
   notes *which* fields you typed in, not what you typed.
 - **Optional, native messaging**: talks to the memory companion.
 
+**Browsing log (off unless you turn it on).** In settings you can keep a log of
+when you open, switch to, close and unload tabs, when you are away, and how long
+reloads take. Sites are stored as codes: a hash of the host name with a random
+secret that stays in the browser. No addresses, titles or page content are
+stored. The log stays in Firefox until you export it, and deleting it deletes
+the secret too. It is for testing unloading policies on real browsing:
+
+```sh
+cargo run --release -p ebbtide-core --example tidesim -- --replay ebbtide-log-2026-12-03.json
+```
+
 ## Build
 
 Needs Rust 1.87+ with `rustup target add wasm32-unknown-unknown`, and:
@@ -109,14 +120,17 @@ steps are in [BUILD.md](BUILD.md).
 ```sh
 cargo test --workspace
 ./scripts/build.sh && cd tests/e2e && npm ci && npm test   # drives a real Firefox
+cargo run --release -p ebbtide-core --example tidesim      # compares policies on synthetic browsing
 ```
 
 ## Layout
 
 - `crates/core`: the policy engine. No clock, no I/O, fully unit-tested.
+  `market.rs` is an experimental policy, and `examples/tidesim.rs` compares
+  policies on synthetic or logged browsing.
 - `crates/wasm`: JSON binding for the extension.
 - `crates/host`: the native companion.
-- `extension`: background page, popup and settings.
+- `extension`: background page, popup and settings. `trace.js` is the browsing log.
 - `tests/e2e`: end-to-end tests.
 
 ## Limits

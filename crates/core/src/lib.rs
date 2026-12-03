@@ -7,6 +7,7 @@
 mod clock;
 mod engine;
 mod level;
+pub mod market;
 mod protect;
 mod rules;
 mod settings;

@@ -118,6 +118,35 @@ $("file").addEventListener("change", async () => {
   }
 });
 
+// --- browsing log ---
+
+function showTrace({ on, count, since }) {
+  $("trace-on").checked = on;
+  const days = since ? Math.max(1, Math.round((Date.now() - since) / 86_400_000)) : 0;
+  $("trace-status").textContent = count
+    ? `${count.toLocaleString()} events over ${days} ${days === 1 ? "day" : "days"}${on ? "" : ", paused"}.`
+    : on ? "Recording. Nothing yet." : "";
+  $("trace-export").disabled = $("trace-clear").disabled = !count;
+}
+$("trace-on").addEventListener("change", async e => {
+  e.stopPropagation();
+  showTrace(await send("traceSet", { on: e.target.checked }));
+});
+$("trace-export").addEventListener("click", async () => {
+  const log = await send("traceExport");
+  const url = URL.createObjectURL(new Blob([JSON.stringify(log)], { type: "application/json" }));
+  const day = new Date().toISOString().slice(0, 10);
+  const a = Object.assign(document.createElement("a"), { href: url, download: `ebbtide-log-${day}.json` });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+$("trace-clear").addEventListener("click", async () => {
+  if (!confirm("Delete the browsing log? This can't be undone.")) return;
+  showTrace(await send("traceClear"));
+  say("Log deleted");
+});
+send("traceStatus").then(showTrace);
+
 const report = await send("report");
 settings = report.settings;
 $("stats").textContent = `${report.stats.auto + report.stats.manual} tabs unloaded so far, ${report.stats.auto} of them automatically.`;

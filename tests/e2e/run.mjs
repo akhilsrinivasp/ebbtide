@@ -409,6 +409,52 @@ process.stdin.once("data", () => process.stdout.write(Buffer.concat([n, b]), () 
     assert.ok(size.pageHeight[0] <= size.pageHeight[1], "the page itself does not");
   });
 
+  await test("the browsing log records tab use, tells our unloads from others, and stores no addresses", async () => {
+    const send = (cmd, a = {}) => ext(async (cmd, a) => browser.runtime.sendMessage({ cmd, ...a }), cmd, a);
+    assert.equal((await send("traceStatus")).on, false);
+    const started = await send("traceSet", { on: true });
+    assert.equal(started.on, true);
+    assert.ok(started.count >= 1, "a snapshot is taken on enabling");
+    const a = await open("/plain?log1");
+    const b = await open("/plain?log2");
+    const c = await open("/plain?log3");
+    await back();
+    const ours = await sweep(4, { kind: "tabs", ids: [a.id, b.id] });
+    assert.deepEqual(ours.unloaded.sort(), [a.id, b.id].sort());
+    // Not through Ebbtide's own unloading: stands in for Firefox's unloader.
+    await ext(async id => browser.tabs.discard(id), c.id);
+    await sleep(300);
+    await ext(async id => browser.tabs.update(id, { active: true }), a.id);
+    for (let i = 0; i < 50 && (await ext(async id => (await browser.tabs.get(id)).status, a.id)) !== "complete"; i++) await sleep(100);
+    await sleep(300);
+    const log = await send("traceExport");
+    assert.equal(log.format, "ebbtide-trace");
+    const of = (kind, tab) => log.events.filter(e => e.e === kind && (tab === undefined || e.tab === tab));
+    assert.ok(of("s").length >= 1, "snapshot");
+    for (const t of [a, b, c]) assert.ok(of("o", t.id).length === 1, `opened ${t.id}`);
+    assert.deepEqual(of("d", a.id).map(e => e.by), ["ebbtide"]);
+    assert.deepEqual(of("d", b.id).map(e => e.by), ["ebbtide"]);
+    assert.deepEqual(of("d", c.id).map(e => e.by), ["other"]);
+    assert.ok(of("a", a.id).length >= 1, "selected");
+    const reload = of("r", a.id);
+    assert.equal(reload.length, 1, "a reload after unloading is timed");
+    assert.ok(reload[0].ms >= 0 && reload[0].ms < 30000);
+    const codes = new Set([a, b, c].map(t => of("n", t.id).at(-1)?.site));
+    assert.equal(codes.size, 1, "one site, one code");
+    assert.match([...codes][0], /^[0-9a-f]{10}$/);
+    const text = JSON.stringify(log);
+    // TRACE_OUT saves the export, to check that tidesim --replay reads it.
+    if (process.env.TRACE_OUT) writeFileSync(process.env.TRACE_OUT, text);
+    for (const leak of ["127.0.0.1", "plain", "log1", "http"]) assert.ok(!text.includes(leak), `the log contains "${leak}"`);
+    const cleared = await send("traceClear");
+    assert.ok(cleared.count <= 1, "only a fresh snapshot is left");
+    assert.equal((await send("traceSet", { on: false })).on, false);
+    const before = (await send("traceStatus")).count;
+    await open("/plain?log4");
+    await back();
+    assert.equal((await send("traceStatus")).count, before, "nothing is recorded while off");
+  });
+
   await test("the settings page saves and reloads", async () => {
     await d.switchTo().window(home);
     await d.get(`${EXT}/options/options.html`);

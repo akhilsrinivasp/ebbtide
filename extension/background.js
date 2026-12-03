@@ -5,6 +5,7 @@
 // registered synchronously at the top level and state is kept in storage.
 
 import init, { Ebbtide } from "./pkg/ebbtide_wasm.js";
+import * as trace from "./trace.js";
 
 const TICK = "tick";
 const AWAY_AFTER_SECONDS = 120;
@@ -176,6 +177,7 @@ async function execute(trigger, scope = { kind: "all" }) {
 
   const unloaded = [];
   const refused = [];
+  trace.claim(ids);
   await inBatches(ids, async id => {
     ((await discard(id)) ? unloaded : refused).push(id);
   });
@@ -346,6 +348,10 @@ const requests = {
   getSettings: () => settings(),
   setSettings: ({ settings: s }) => saveSettings(s),
   keepSite: ({ host, keep }) => keepSite(host, keep),
+  traceStatus: () => trace.status(),
+  traceSet: ({ on }) => trace.setEnabled(on === true),
+  traceExport: () => trace.exportAll(),
+  traceClear: () => trace.clear(),
   async memory() {
     memory = await readMemory();
     return memory;
@@ -411,18 +417,35 @@ browser.runtime.onInstalled.addListener(() =>
     await badge();
   })
 );
-// Wakes the page, so that boot() runs.
-browser.runtime.onStartup.addListener(() => serial(badge));
+// Wakes the page, so that boot() runs. Firefox numbers tabs afresh at start-up,
+// so the browsing log needs a new snapshot.
+browser.runtime.onStartup.addListener(() =>
+  serial(async () => {
+    await badge();
+    await trace.snapshot();
+  })
+);
 
 browser.alarms.onAlarm.addListener(a => a.name === TICK && serial(tick));
 
 browser.tabs.onActivated.addListener(({ tabId, previousTabId }) =>
-  serial(() => event({ type: "activated", tab: tabId, previous: previousTabId ?? null }))
+  serial(async () => {
+    event({ type: "activated", tab: tabId, previous: previousTabId ?? null });
+    await trace.record({ e: "a", tab: tabId });
+  })
+);
+browser.tabs.onCreated.addListener(tab =>
+  serial(async () => {
+    if (!(await trace.enabled())) return;
+    await trace.record({ e: "o", tab: tab.id, opener: tab.openerTabId ?? null, site: await trace.site(tab.url) });
+  })
 );
 browser.tabs.onRemoved.addListener(tabId =>
-  serial(() => {
+  serial(async () => {
     lastProbes.delete(tabId);
     event({ type: "removed", tab: tabId });
+    lastSite.delete(tabId);
+    await trace.record({ e: "c", tab: tabId });
   })
 );
 browser.tabs.onUpdated.addListener(
@@ -436,6 +459,22 @@ browser.tabs.onUpdated.addListener(
     }),
   { properties: ["url", "audible"] }
 );
+/** Last site logged per tab, so moving within a site isn't logged. */
+const lastSite = new Map();
+// Only the browsing log needs these; it ignores them while it is off.
+browser.tabs.onUpdated.addListener(
+  (tabId, changed, tab) =>
+    serial(async () => {
+      if (!(await trace.enabled())) return;
+      if (changed.url) {
+        const site = await trace.site(changed.url);
+        if (site !== lastSite.get(tabId)) await trace.record({ e: "n", tab: tabId, site });
+        lastSite.set(tabId, site);
+      }
+      await trace.changed(tabId, changed, tab);
+    }),
+  { properties: ["discarded", "status", "url"] }
+);
 browser.windows.onFocusChanged.addListener(() =>
   serial(async () => {
     engine.evaluate(JSON.stringify(await snapshot()), Date.now());
@@ -445,7 +484,10 @@ browser.windows.onFocusChanged.addListener(() =>
 
 browser.idle.setDetectionInterval(AWAY_AFTER_SECONDS);
 browser.idle.onStateChanged.addListener(state =>
-  serial(() => event({ type: "presence", present: state === "active" }))
+  serial(async () => {
+    event({ type: "presence", present: state === "active" });
+    await trace.record({ e: "p", present: state === "active" });
+  })
 );
 
 browser.permissions.onAdded.addListener(() => serial(watchForms));

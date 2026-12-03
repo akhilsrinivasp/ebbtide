@@ -75,6 +75,17 @@
       </fieldset>
 
       <fieldset>
+        <legend>Browsing log</legend>
+        <p class="dim">For testing how well Ebbtide guesses which tabs you'll come back to. It records when you open, switch to, close and unload tabs, and how long reloads take. Sites are stored as random codes, never addresses or titles. The log stays in this browser and is never sent anywhere; you can export it to look at or share it yourself.</p>
+        <label class="check"><input type="checkbox" id="trace-on"> Keep a browsing log</label>
+        <p id="trace-status" class="dim"></p>
+        <div class="row">
+          <button type="button" id="trace-export">Export log</button>
+          <button type="button" id="trace-clear">Delete log</button>
+        </div>
+      </fieldset>
+
+      <fieldset>
         <legend>General</legend>
         <label class="check"><input type="checkbox" name="showBadge"> Show the number of loaded tabs on the button</label>
         <div class="row">
