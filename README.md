@@ -166,6 +166,11 @@ cargo run --release -p ebbtide-core --example tidesim      # compares policies o
 
 Reimplemented from observed behaviour; no code was copied.
 
+## Contributing
+
+Bug reports, browsing logs and pull requests are welcome; see
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## License
 
 MIT

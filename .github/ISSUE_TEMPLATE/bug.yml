@@ -1,0 +1,48 @@
+name: Bug
+description: Something unloaded when it shouldn't have, didn't when it should, or broke.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: And what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen
+      placeholder: |
+        1. Open ...
+        2. Wait ...
+        3. ...
+  - type: input
+    id: firefox
+    attributes:
+      label: Firefox version
+      placeholder: "161.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [Windows, macOS, Linux, Other]
+    validations:
+      required: true
+  - type: input
+    id: ebbtide
+    attributes:
+      label: Ebbtide version
+      placeholder: "0.2.0"
+  - type: textarea
+    id: settings
+    attributes:
+      label: Settings
+      description: Timing mode, "Unload sooner when Firefox struggles" on or off, whether access to pages is allowed, and any site rules.
+  - type: textarea
+    id: log
+    attributes:
+      label: Browsing log (optional)
+      description: If you had the browsing log on, attach the exported file. It holds times, tab numbers and hashed site codes, never addresses or titles.

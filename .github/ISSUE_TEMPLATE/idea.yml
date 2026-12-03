@@ -1,0 +1,20 @@
+name: Idea
+description: A change to how or when tabs unload, or a new feature.
+labels: [idea]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What goes wrong today, or what you can't do.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you'd like
+  - type: textarea
+    id: cost
+    attributes:
+      label: Trade-offs
+      description: Would it need a new permission, setting or dependency? Could it unload something someone needed?
