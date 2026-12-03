@@ -19,7 +19,7 @@ Unloaded tabs stay in the tab strip and reload when you click them.
 The engine is written in Rust and compiled to WebAssembly; a thin JavaScript
 layer talks to Firefox.
 
-> **Status: 0.2.0, work in progress.** The way Ebbtide reacts when Firefox
+> **Status: 0.2.1, work in progress.** The way Ebbtide reacts when Firefox
 > struggles is new in this release and so far tested on simulated browsing.
 > [Real browsing logs](https://github.com/akhilsrinivasp/ebbtide/issues/1) are
 > the most useful thing you can contribute.
