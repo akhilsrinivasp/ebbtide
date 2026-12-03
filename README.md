@@ -1,8 +1,10 @@
 # Ebbtide
 
 Ebbtide is a Firefox extension that unloads the tabs you've stopped using. It
-grades each tab by how you actually use it, and when Firefox starts to struggle
-it unloads earlier, beginning with the tabs you're least likely to come back to.
+grades each tab by how you actually use it (revisits, time spent reading,
+sessions, tab groups and the tab on screen all count), and when Firefox starts
+to struggle it unloads earlier, beginning with the tabs you're least likely to
+come back to.
 Unloaded tabs stay in the tab strip and reload when you click them.
 
 Firefox doesn't let extensions see memory use, so Ebbtide doesn't try to. It
@@ -175,7 +177,8 @@ Known gaps in the lag-based unloading, and ideas for fixing them, are tracked as
 - Kelly, Maulloo and Tan, "Rate control for communication networks: shadow prices, proportional fairness and stability" (1998), for the price
 - Cao and Irani, "Cost-aware WWW proxy caching algorithms" (1997), for the unloading order
 
-Ebbtide reimplements these ideas from scratch, and no code was copied.
+The Chromium and Firefox behaviour was reimplemented from how it behaves, and no
+code was copied.
 
 ## Contributing
 
