@@ -371,38 +371,79 @@ fn collapsed_groups_go_sooner() {
     assert_eq!(s.tab(1).allowance * 2.0, s.tab(2).allowance);
 }
 
-#[test]
-fn pressure_brings_unloading_forward() {
-    for (pressure, minutes) in [(Pressure::Elevated, 20), (Pressure::Critical, 10)] {
-        let mut s = Sim::new(2);
-        s.w.pressure = pressure;
-        s.run((minutes - 1) * MINUTE);
-        assert!(s.auto().is_empty(), "{pressure:?} too soon");
-        assert_eq!(s.tab(1).due_in, MINUTE as f64);
-        s.run(MINUTE);
-        assert_eq!(s.auto(), [1], "{pressure:?}");
-        // Relief, or opting out, takes it off the list again.
-        s.e.settings.use_pressure = false;
-        assert!(s.auto().is_empty());
-        s.e.settings.use_pressure = true;
-        s.w.pressure = Pressure::Normal;
-        assert!(s.auto().is_empty());
+impl Sim {
+    /// One automatic pass after the page on screen reported `ms` of lag.
+    fn lagging(&mut self, ms: f64) -> Vec<i64> {
+        self.event(Event::Lag { ms });
+        self.auto()
     }
 }
 
 #[test]
-fn under_elevated_pressure_the_working_set_lasts_longer() {
+fn lag_prices_out_idle_tabs_and_calm_brings_it_back() {
     let mut s = Sim::new(3);
-    s.at(1).opener_tab_id = Some(0);
-    s.w.pressure = Pressure::Elevated;
-    s.run(29 * MINUTE);
-    assert_eq!(s.auto(), [2]);
-    s.run(MINUTE);
-    assert_eq!(s.auto().len(), 2);
+    s.run(15 * MINUTE);
+    assert!(
+        s.lagging(10.0).is_empty(),
+        "no strain, and the timer is hours away"
+    );
+    let first = s.lagging(300.0);
+    assert!(
+        !first.is_empty() && first.iter().all(|id| [1, 2].contains(id)),
+        "{first:?}"
+    );
+    assert!(s.report().strain.price > 0.0);
+    let mut calm = 0;
+    while !s.lagging(5.0).is_empty() {
+        calm += 1;
+        assert!(calm < 30, "calm never lowered the price");
+    }
+    assert!(s.report().strain.priced_out == 0);
 }
 
 #[test]
-fn pressure_respects_protection_and_site_times() {
+fn strain_is_ignored_when_opted_out_or_off() {
+    for settings in [
+        Settings {
+            use_pressure: false,
+            ..Settings::default()
+        },
+        Settings {
+            mode: Mode::Off,
+            ..Settings::default()
+        },
+    ] {
+        let mut s = Sim::with(settings, 3);
+        s.run(15 * MINUTE);
+        s.event(Event::Discarded {
+            tab: 9,
+            ours: false,
+        });
+        assert!(s.lagging(500.0).is_empty());
+    }
+}
+
+#[test]
+fn firefox_unloading_on_its_own_raises_the_price_and_ours_does_not() {
+    let mut s = Sim::new(3);
+    s.run(15 * MINUTE);
+    s.event(Event::Discarded { tab: 9, ours: true });
+    assert!(s.auto().is_empty());
+    s.event(Event::Discarded {
+        tab: 9,
+        ours: false,
+    });
+    assert!(!s.auto().is_empty());
+    // With nothing measuring lag, the alarm fades by itself.
+    let mut passes = 0;
+    while !s.auto().is_empty() {
+        passes += 1;
+        assert!(passes < 60, "the price never relaxed");
+    }
+}
+
+#[test]
+fn strain_respects_the_minimum_protection_and_site_times() {
     let rule = Rule {
         pattern: "site2.example".into(),
         action: RuleAction::After { minutes: 120 },
@@ -415,34 +456,69 @@ fn pressure_respects_protection_and_site_times() {
         4,
     );
     s.at(1).pinned = true;
-    s.w.pressure = Pressure::Critical;
-    s.run(HOUR);
-    assert_eq!(s.auto(), [3]);
+    s.run(5 * MINUTE);
+    assert!(s.lagging(500.0).is_empty(), "inside the minimum");
+    s.run(10 * MINUTE);
+    assert_eq!(s.lagging(500.0), [3]);
 }
 
 #[test]
-fn pressure_never_delays_a_shorter_mode() {
-    let cfg = Settings {
-        mode: Mode::Custom,
-        custom_minutes: 10,
-        pressure_minutes: 600,
-        ..Settings::default()
-    };
-    let mut s = Sim::with(cfg, 2);
+fn slow_sites_and_the_working_set_are_kept_longest() {
+    let mut s = Sim::new(4);
+    s.at(3).opener_tab_id = Some(0);
+    s.event(Event::Reloaded {
+        tab: 1,
+        ms: 20_000.0,
+    });
     s.run(15 * MINUTE);
-    assert_eq!(s.auto(), [1]);
-    s.w.pressure = Pressure::Elevated;
-    assert_eq!(s.auto(), [1]);
+    // The slow site's reload is worth ten of the others; the working set's two.
+    assert_eq!(s.lagging(500.0), [2, 3]);
 }
 
 #[test]
-fn older_saved_settings_gain_the_new_default() {
-    let s: Settings = serde_json::from_str(r#"{"mode":"gentle"}"#).unwrap();
-    assert_eq!(s.pressure_minutes, 20);
+fn a_tab_with_a_rhythm_is_kept_when_it_is_due() {
+    let mut s = Sim::new(3);
+    // Tab 1 is used every two hours; tab 2 once.
+    for _ in 0..6 {
+        s.select(1).run(5 * MINUTE).select(0).run(115 * MINUTE);
+    }
+    s.select(1).run(5 * MINUTE).select(0);
+    s.select(2).run(5 * MINUTE).select(0).run(85 * MINUTE);
+    // Tab 1 has sat 90 minutes of its usual 120; tab 2 85.
+    let r = s.report();
+    let chance = |id| r.tabs.iter().find(|t| t.id == id).unwrap().return_chance;
+    assert!(
+        chance(1) > 2.0 * chance(2),
+        "{} vs {}",
+        chance(1),
+        chance(2)
+    );
+    assert_eq!(s.lagging(500.0).first(), Some(&2));
 }
 
 #[test]
-fn nothing_automatic_inside_the_minimum_even_when_critical() {
+fn older_saved_settings_still_load() {
+    let s: Settings = serde_json::from_str(r#"{"mode":"gentle","pressureMinutes":20}"#).unwrap();
+    assert_eq!(s.mode, Mode::Gentle);
+    assert!(s.use_pressure);
+}
+
+#[test]
+fn older_saved_state_still_loads() {
+    let mut s = Sim::new(2);
+    s.run(MINUTE);
+    let mut json = serde_json::to_value(s.e.state()).unwrap();
+    json.as_object_mut().unwrap().remove("market");
+    for r in json["records"].as_object_mut().unwrap().values_mut() {
+        r.as_object_mut().unwrap().remove("habit");
+    }
+    let state: State = serde_json::from_value(json).unwrap();
+    let mut e = Engine::new(Settings::default(), Some(state), None, s.now);
+    assert_eq!(e.evaluate(&s.w, s.now).tabs.len(), 2);
+}
+
+#[test]
+fn nothing_automatic_inside_the_minimum_even_under_strain() {
     let cfg = Settings {
         mode: Mode::Custom,
         custom_minutes: 1,
@@ -450,11 +526,10 @@ fn nothing_automatic_inside_the_minimum_even_when_critical() {
         ..Settings::default()
     };
     let mut s = Sim::with(cfg, 6);
-    s.w.pressure = Pressure::Critical;
     s.run(9 * MINUTE);
-    assert!(s.auto().is_empty());
+    assert!(s.lagging(800.0).is_empty());
     s.run(MINUTE);
-    assert_eq!(s.auto().len(), 5);
+    assert_eq!(s.lagging(800.0).len(), 5);
 }
 
 #[test]

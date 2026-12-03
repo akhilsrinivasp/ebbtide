@@ -35,7 +35,7 @@ function render() {
   $("loaded").textContent = report.loaded;
   $("of").textContent = `loaded of ${plural(report.tabs.length, "tab")}`;
   renderStrip();
-  renderMemory();
+  renderStrain();
   renderScopes();
   renderDepths();
   $("undo").hidden = !report.undoable;
@@ -55,18 +55,17 @@ function renderStrip() {
   $("strip").setAttribute("aria-label", counts.map(([l, n]) => `${n} ${l}`).join(", "));
 }
 
-function renderMemory() {
-  const m = report.memory;
-  $("memory").hidden = !m;
-  // Without the companion, pressure is unknown, not normal. Say so.
-  $("connect").hidden = Boolean(m) || !report.settings.usePressure;
-  $("connect").textContent = report.nativeAccess
-    ? "Memory companion not answering"
-    : "Memory pressure not connected";
-  if (!m) return;
-  const gb = b => `${(b / 2 ** 30).toFixed(1)} GB`;
-  $("memory").textContent = `Firefox about ${gb(m.browser)} · ${gb(m.available)} of ${gb(m.total)} free · pressure ${m.pressure}`;
-  $("memory").classList.toggle("alert", m.pressure !== "normal");
+function renderStrain() {
+  const s = report.strain;
+  const on = report.settings.usePressure;
+  // Without page access or Firefox's own unloader, strain can't be seen. Say so.
+  $("connect").hidden = !on || report.formAccess || s.backstop;
+  $("connect").textContent = "Allow access to pages to notice slowdowns";
+  $("strain").hidden = !on || s.price <= 0;
+  $("strain").classList.toggle("alert", s.price > 0);
+  $("strain").textContent = s.pricedOut
+    ? `Firefox is struggling: unloading ${plural(s.pricedOut, "tab")} you're least likely to need`
+    : "Firefox is struggling";
 }
 
 const sessionName = (id, i) =>
@@ -124,6 +123,7 @@ function reason(t) {
   const p = t.protections.find(p => HARD.has(p)) ?? t.protections[0];
   if (p) return PROTECTIONS[p];
   if (report.settings.mode === "off") return `used ${ago(t.usedAt)}`;
+  if (t.pricedOut) return "unloads next: Firefox is struggling";
   const due = t.dueIn ? `unloads after ${duration(t.dueIn)} more` : "unloads next";
   return `${due}${t.workingSet ? " · working set" : ""}`;
 }

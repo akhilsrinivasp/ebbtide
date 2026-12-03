@@ -10,18 +10,22 @@ import * as trace from "./trace.js";
 const TICK = "tick";
 const AWAY_AFTER_SECONDS = 120;
 const PROBE_TIMEOUT = 1000;
-const COMPANION_TIMEOUT = 5000;
 const PARALLEL = 5;
-const HOST = "ebbtide_host";
-const PRESSURES = ["normal", "elevated", "critical"];
 const WEB = { origins: ["<all_urls>"] };
-const NATIVE = { permissions: ["nativeMessaging"] };
+/** A discard within this long of asking for it is ours. */
+const OURS_MS = 60_000;
+/** After Firefox starts, discards are session restore, not strain. */
+const SETTLING_MS = 120_000;
 
 let engine;
-/** Latest answer from the native companion, or null. */
-let memory = null;
 /** What pages said last time they were asked. For display only. */
 const lastProbes = new Map();
+/** Tabs we asked Firefox to unload, and when. */
+const requested = new Map();
+/** Unloaded tabs loading again, and since when. */
+const reloading = new Map();
+/** Firefox unloads tabs itself when memory runs out on Windows and macOS. */
+const backstop = browser.runtime.getPlatformInfo().then(p => p.os === "win" || p.os === "mac", () => false);
 
 // Everything that touches the engine runs in order, after start-up.
 let queue = boot();
@@ -34,7 +38,7 @@ function serial(fn) {
 async function boot() {
   const [local, session, presence] = await Promise.all([
     browser.storage.local.get(["settings", "lastSession"]),
-    browser.storage.session.get(["state", "memory"]),
+    browser.storage.session.get(["state"]),
     browser.idle.queryState(AWAY_AFTER_SECONDS),
     init({ module_or_path: browser.runtime.getURL("pkg/ebbtide_wasm_bg.wasm") }),
   ]);
@@ -44,7 +48,6 @@ async function boot() {
     local.lastSession && JSON.stringify(local.lastSession),
     Date.now()
   );
-  memory = session.memory ?? null;
   event({ type: "presence", present: presence === "active" });
   // Not only on install and start-up: neither happens when the add-on is turned
   // off and on again, which clears alarms and menus.
@@ -69,7 +72,7 @@ function saveSoon() {
 
 async function save() {
   await Promise.all([
-    browser.storage.session.set({ state: engine.state(), memory }),
+    browser.storage.session.set({ state: engine.state() }),
     browser.storage.local.set({ lastSession: JSON.parse(engine.session()) }),
   ]);
 }
@@ -87,7 +90,7 @@ async function snapshot() {
     tabs,
     collapsedGroups: collapsed.map(g => g.id),
     focusedWindow: win?.focused ? win.id : null,
-    pressure: memory?.pressure ?? "normal",
+    backstop: await backstop,
   };
 }
 
@@ -177,7 +180,8 @@ async function execute(trigger, scope = { kind: "all" }) {
 
   const unloaded = [];
   const refused = [];
-  trace.claim(ids);
+  const at = Date.now();
+  for (const id of ids) requested.set(id, at);
   await inBatches(ids, async id => {
     ((await discard(id)) ? unloaded : refused).push(id);
   });
@@ -239,25 +243,54 @@ async function badge() {
   ]);
 }
 
-// --- native companion ---
+// --- signs of strain ---
 
-async function readMemory() {
-  if (!settings().usePressure || !(await browser.permissions.contains(NATIVE))) return null;
-  // Everything waits its turn behind this, so a companion that hangs must not.
+/**
+ * How slowly the page on screen has been responding, from probe.js, which
+ * runs only with access to pages. A page too busy to answer at all is the
+ * clearest sign there is. Nothing on restricted pages, or without access.
+ */
+async function measureLag() {
+  if (!settings().usePressure || !(await browser.permissions.contains(WEB))) return;
+  const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
+  if (!tab || tab.discarded) return;
   let timer;
   const timeout = new Promise(resolve => {
-    timer = setTimeout(resolve, COMPANION_TIMEOUT, null);
+    timer = setTimeout(resolve, PROBE_TIMEOUT, PROBE_TIMEOUT);
   });
-  try {
-    // Absent until the optional permission is granted.
-    const ask = browser.runtime.sendNativeMessage(HOST, { cmd: "memory" });
-    const reply = await Promise.race([ask, timeout]);
-    return PRESSURES.includes(reply?.pressure) ? reply : null;
-  } catch {
-    return null; // Not installed.
-  } finally {
-    clearTimeout(timer);
+  const ask = browser.scripting
+    .executeScript({ target: { tabId: tab.id }, func: () => globalThis.__ebbtide?.lag?.() ?? null })
+    .then(([frame]) => frame?.result ?? null)
+    .catch(() => null);
+  const ms = await Promise.race([ask, timeout]);
+  clearTimeout(timer);
+  if (typeof ms === "number" && Number.isFinite(ms)) event({ type: "lag", ms });
+}
+
+async function settling() {
+  const { startedAt = 0 } = await browser.storage.session.get("startedAt");
+  return Date.now() - startedAt < SETTLING_MS;
+}
+
+/** A tab was unloaded or loaded again: ours, Firefox's, or a reload to time. */
+async function discardChanged(tabId, changed) {
+  const now = Date.now();
+  if (changed.discarded === true) {
+    const ours = now - (requested.get(tabId) ?? -Infinity) < OURS_MS;
+    requested.delete(tabId);
+    reloading.delete(tabId);
+    if (ours || !(await settling())) event({ type: "discarded", tab: tabId, ours });
+    await log({ e: "d", tab: tabId, by: ours ? "ebbtide" : "other" });
+  } else if (changed.discarded === false) {
+    reloading.set(tabId, now);
   }
+  if (changed.status === "complete" && reloading.has(tabId)) {
+    const ms = now - reloading.get(tabId);
+    reloading.delete(tabId);
+    event({ type: "reloaded", tab: tabId, ms });
+    await log({ e: "r", tab: tabId, ms });
+  }
+  for (const [id, t] of requested) if (now - t > OURS_MS) requested.delete(id);
 }
 
 // --- unsaved-input watcher, only with permission ---
@@ -291,7 +324,7 @@ async function watchForms() {
 // --- ticking ---
 
 async function tick() {
-  memory = await readMemory();
+  await measureLag();
   await execute({ kind: "auto" });
   await badge();
   await save();
@@ -313,11 +346,10 @@ const requests = {
       depth => plan({ ...world, probes }, { kind: "sweep", depth }, scope).length
     );
     saveSoon();
-    const [{ lastBatch = [] }, { stats = { auto: 0, manual: 0 } }, formAccess, nativeAccess] = await Promise.all([
+    const [{ lastBatch = [] }, { stats = { auto: 0, manual: 0 } }, formAccess] = await Promise.all([
       browser.storage.session.get("lastBatch"),
       browser.storage.local.get("stats"),
       browser.permissions.contains(WEB),
-      browser.permissions.contains(NATIVE),
     ]);
     const open = new Map(world.tabs.map(t => [t.id, t]));
     return {
@@ -329,9 +361,7 @@ const requests = {
       undoable: lastBatch.filter(id => open.get(id)?.discarded).length,
       settings: settings(),
       stats,
-      memory,
       formAccess,
-      nativeAccess,
     };
   },
   sweep: ({ depth, scope }) => execute({ kind: "sweep", depth }, scope),
@@ -352,10 +382,6 @@ const requests = {
   traceSet: ({ on }) => trace.setEnabled(on === true),
   traceExport: () => trace.exportAll(),
   traceClear: () => trace.clear(),
-  async memory() {
-    memory = await readMemory();
-    return memory;
-  },
 };
 
 async function saveSettings(s) {
@@ -421,6 +447,7 @@ browser.runtime.onInstalled.addListener(() =>
 // so the browsing log needs a new snapshot.
 browser.runtime.onStartup.addListener(() =>
   serial(async () => {
+    await browser.storage.session.set({ startedAt: Date.now() });
     await badge();
     await trace.snapshot();
   })
@@ -431,12 +458,13 @@ browser.alarms.onAlarm.addListener(a => a.name === TICK && serial(tick));
 browser.tabs.onActivated.addListener(({ tabId, previousTabId }) =>
   serial(async () => {
     event({ type: "activated", tab: tabId, previous: previousTabId ?? null });
-    await trace.record({ e: "a", tab: tabId });
+    await log({ e: "a", tab: tabId });
   })
 );
 browser.tabs.onCreated.addListener(tab =>
   serial(async () => {
     if (!(await trace.enabled())) return;
+    if (tab.incognito) return void privateTabs.add(tab.id);
     await trace.record({ e: "o", tab: tab.id, opener: tab.openerTabId ?? null, site: await trace.site(tab.url) });
   })
 );
@@ -445,7 +473,8 @@ browser.tabs.onRemoved.addListener(tabId =>
     lastProbes.delete(tabId);
     event({ type: "removed", tab: tabId });
     lastSite.delete(tabId);
-    await trace.record({ e: "c", tab: tabId });
+    await log({ e: "c", tab: tabId });
+    privateTabs.delete(tabId);
   })
 );
 browser.tabs.onUpdated.addListener(
@@ -461,17 +490,24 @@ browser.tabs.onUpdated.addListener(
 );
 /** Last site logged per tab, so moving within a site isn't logged. */
 const lastSite = new Map();
-// Only the browsing log needs these; it ignores them while it is off.
+/** Tabs in private windows, which are never logged. */
+const privateTabs = new Set();
+async function log(event) {
+  if (!(await trace.enabled())) return;
+  if (privateTabs.has(event.tab)) return;
+  const tab = await browser.tabs.get(event.tab).catch(() => null);
+  if (tab?.incognito) return void privateTabs.add(event.tab);
+  await trace.record(event);
+}
 browser.tabs.onUpdated.addListener(
-  (tabId, changed, tab) =>
+  (tabId, changed) =>
     serial(async () => {
-      if (!(await trace.enabled())) return;
-      if (changed.url) {
+      await discardChanged(tabId, changed);
+      if (changed.url && (await trace.enabled())) {
         const site = await trace.site(changed.url);
-        if (site !== lastSite.get(tabId)) await trace.record({ e: "n", tab: tabId, site });
+        if (site !== lastSite.get(tabId)) await log({ e: "n", tab: tabId, site });
         lastSite.set(tabId, site);
       }
-      await trace.changed(tabId, changed, tab);
     }),
   { properties: ["discarded", "status", "url"] }
 );

@@ -1,6 +1,6 @@
 //! What the browser looks like right now.
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::collections::BTreeMap;
 
 pub type TabId = i64;
@@ -65,16 +65,6 @@ pub struct Probe {
     pub paused_media: bool,
 }
 
-/// System memory pressure, as measured by the optional native companion.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Pressure {
-    #[default]
-    Normal,
-    Elevated,
-    Critical,
-}
-
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct World {
@@ -83,6 +73,8 @@ pub struct World {
     pub collapsed_groups: Vec<i64>,
     /// The focused window, if Firefox has focus.
     pub focused_window: Option<i64>,
-    pub pressure: Pressure,
+    /// Firefox unloads tabs itself when memory runs out, as it does by default
+    /// on Windows and macOS. Ebbtide can then wait for clearer signs of strain.
+    pub backstop: bool,
     pub probes: BTreeMap<TabId, Probe>,
 }

@@ -1,11 +1,9 @@
-// Needs the companion built too: cargo build -p ebbtide-host
 // Drives the built extension in a real, throwaway Firefox profile.
 //   ../../scripts/build.sh && npm ci && npm test
 // FIREFOX points at a Firefox binary, if not the default one.
 import assert from "node:assert/strict";
 import http from "node:http";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { Builder, By, until } from "selenium-webdriver";
 import firefox from "selenium-webdriver/firefox.js";
 
@@ -20,6 +18,8 @@ const pages = {
   "/form": "<title>form</title><input id=i><textarea id=t></textarea>",
   "/guard": "<title>guard</title><input id=i><script>guard=true;addEventListener('beforeunload',e=>guard&&e.preventDefault())</script>",
 };
+// Busy 150 ms of every 200, as on a computer short of memory.
+pages["/jank"] = "<title>jank</title><script>setInterval(() => { const end = performance.now() + 150; while (performance.now() < end); }, 200)</script>";
 // About 40 MB of touched memory.
 pages["/heavy"] = "<title>heavy</title><script>data = new Uint8Array(40 << 20).fill(1)</script>";
 const server = http.createServer((q, r) => {
@@ -262,77 +262,50 @@ try {
     assert.equal(menus, "ok");
   });
 
-  await test("the companion reports memory, and yellow and red unload sooner", async () => {
-    // Point this Firefox alone at a temporary manifest; nothing is installed.
-    const dir = mkdtempSync(tmpdir() + "/ebbtide-");
-    mkdirSync(dir + "/NativeMessagingHosts");
-    const use = path =>
-      writeFileSync(
-        dir + "/NativeMessagingHosts/ebbtide_host.json",
-        JSON.stringify({ name: "ebbtide_host", description: "test", path, type: "stdio", allowed_extensions: [ID] })
-      );
-    await chrome(
-      `const f = Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
-       f.initWithPath(arguments[0]);
-       try { Services.dirsvc.undefine("XREUserNativeManifests"); } catch {}
-       Services.dirsvc.set("XREUserNativeManifests", f);
-       done();`,
-      dir
-    );
-    const real = root + "target/debug/ebbtide-host";
-    assert.ok(existsSync(real), "cargo build -p ebbtide-host first");
-    use(real);
-    await d.switchTo().window(home);
-    await d.get(`${EXT}/popup/popup.html`);
-    const connect = await d.wait(until.elementLocated(By.css("#connect:not([hidden])")), 5000);
-    assert.equal(await connect.getText(), "Memory pressure not connected");
-    await d.get(`${EXT}/options/options.html`);
-    const button = await d.wait(until.elementLocated(By.css("#native button")), 5000);
-    await d.wait(until.elementIsVisible(button), 5000);
-    await button.click();
-    await d.wait(until.elementTextContains(d.findElement(By.id("memory")), "Connected."), 8000);
-    const m = (await report()).memory;
-    console.log(`     companion: ${JSON.stringify(m)}`);
-    assert.ok(m.browser > 100 * 2 ** 20 && m.browserProcesses > 1 && m.available < m.total);
-
-    for (const pressure of ["elevated", "critical"]) {
-      const stub = `${dir}/stub-${pressure}`;
-      writeFileSync(
-        stub,
-        `#!${process.execPath}
-const b = Buffer.from(JSON.stringify({ total: 2, available: 1, browser: 1, browserProcesses: 1, pressure: "${pressure}" }));
-const n = Buffer.alloc(4); n.writeUInt32LE(b.length);
-process.stdin.once("data", () => process.stdout.write(Buffer.concat([n, b]), () => process.exit()));
-`,
-        { mode: 0o755 }
-      );
-      use(stub);
-      // Balanced would wait hours.
-      // Count time the same whether or not anyone is at this machine.
-      await set({ mode: "balanced", minInactiveMinutes: 1, pressureMinutes: 1, awayWeight: 1 });
-      const { id } = await open(`/plain?${pressure}`);
-      await back();
-      const deadline = Date.now() + 200_000;
-      while (!(await discarded(id))) {
-        if (Date.now() > deadline) {
-          const r = await report();
-          const state = JSON.stringify({ memory: r.memory, tab: r.tabs.find(t => t.id === id) });
-          assert.fail(`not unloaded under ${pressure}: ${state}`);
-        }
-        await sleep(5000);
-      }
-      assert.equal((await report()).pressure, pressure);
+  await test("Firefox unloading a tab itself makes Ebbtide unload idle tabs sooner", async () => {
+    // Balanced would wait hours. Count time the same whether or not anyone is here.
+    await set({ mode: "balanced", minInactiveMinutes: 1, awayWeight: 1, usePressure: true });
+    const victim = await open("/plain?victim");
+    const other = await open("/plain?other");
+    await back();
+    await sleep(65_000);
+    assert.equal(await discarded(victim.id), false);
+    // Not through Ebbtide: stands in for Firefox's low-memory unloader.
+    await ext(async id => browser.tabs.discard(id), other.id);
+    const deadline = Date.now() + 130_000;
+    while (!(await discarded(victim.id))) {
+      if (Date.now() > deadline) assert.fail(`not unloaded: ${JSON.stringify((await report()).strain)}`);
+      await sleep(5000);
     }
+    assert.equal((await report()).stats.auto >= 1, true);
+  });
 
-    // A companion that hangs costs one timeout, not the whole extension.
-    const hung = `${dir}/stub-hung`;
-    writeFileSync(hung, `#!${process.execPath}\nprocess.stdin.resume();\nsetInterval(() => {}, 1000);\n`, { mode: 0o755 });
-    use(hung);
-    const started = Date.now();
-    assert.equal(await ext(async () => browser.runtime.sendMessage({ cmd: "memory" })), null);
-    await report();
-    assert.ok(Date.now() - started < 15_000);
-    await set({ minInactiveMinutes: 10, pressureMinutes: 20, awayWeight: 0.25, usePressure: false });
+  await test("a slow page on screen makes Ebbtide unload idle tabs sooner, and not when opted out", async () => {
+    // Page access was granted by the unsaved-input test; the probe measures lag.
+    const tabOf = url => chrome(
+      `const t = gBrowser.tabs.find(t => t.linkedBrowser.currentURI.spec === arguments[0]);
+       done(t ? { pending: t.hasAttribute("pending") || !t.linkedPanel } : null);`,
+      base + url
+    );
+    for (const use of [false, true]) {
+      await set({ mode: "balanced", minInactiveMinutes: 1, awayWeight: 1, usePressure: use });
+      const victim = `/plain?slow-${use}`;
+      await open(victim);
+      // Selecting another tab with WebDriver would take the slow page off screen,
+      // so from here only Firefox's own context is asked.
+      const jank = await open("/jank");
+      await d.switchTo().window(jank.handle);
+      const deadline = Date.now() + (use ? 200_000 : 150_000);
+      let gone = false;
+      while (Date.now() < deadline && !(gone = (await tabOf(victim))?.pending)) await sleep(5000);
+      assert.equal(gone, use, use ? "not unloaded while the page lagged" : "unloaded although opted out");
+      await back();
+      if (use) {
+        const { strain } = await report();
+        assert.ok(strain.lag > 80, `lag was measured: ${JSON.stringify(strain)}`);
+      }
+    }
+    await set({ minInactiveMinutes: 10, awayWeight: 0.25 });
   });
 
   await test("unloading gives memory back", async () => {

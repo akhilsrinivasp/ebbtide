@@ -5,7 +5,8 @@
 // What is stored: times, Firefox's tab numbers, and a short code per site. The
 // code is a hash of the host name with a random secret that never leaves the
 // browser, so the same site gets the same code within one log, but the codes
-// cannot be turned back into sites. No addresses, titles or page content.
+// cannot be turned back into sites. No addresses, titles or page content,
+// and nothing from private windows.
 //
 // Events, one object each, `t` in ms since 1970:
 //   s  snapshot: every open tab (on enabling, and at each browser start,
@@ -22,8 +23,6 @@ const VERSION = 1;
 const CHUNK = 2000;
 const MAX_EVENTS = 200_000;
 const FLUSH_MS = 2000;
-/** How long after asking for a discard we still claim it as ours. */
-const OURS_MS = 60_000;
 
 let on = null;
 let buffer = [];
@@ -31,8 +30,6 @@ let timer = null;
 let writing = Promise.resolve();
 let secret = null;
 const codes = new Map();
-const ours = new Map();
-const reloading = new Map();
 
 export async function enabled() {
   if (on === null) on = (await browser.storage.local.get("traceOn")).traceOn === true;
@@ -124,6 +121,7 @@ export async function snapshot() {
   const tabs = await browser.tabs.query({});
   const list = [];
   for (const t of tabs) {
+    if (t.incognito) continue;
     list.push({
       tab: t.id,
       site: await site(t.url),
@@ -133,31 +131,6 @@ export async function snapshot() {
     });
   }
   await record({ e: "s", tabs: list });
-}
-
-/** Notes that we are about to unload these tabs, so their discards count as ours. */
-export function claim(ids) {
-  const now = Date.now();
-  for (const id of ids) ours.set(id, now);
-}
-
-/** A tab's `discarded` or `status` changed. */
-export async function changed(tabId, change) {
-  if (!(await enabled())) return;
-  const now = Date.now();
-  if (change.discarded === true) {
-    const asked = ours.get(tabId);
-    ours.delete(tabId);
-    reloading.delete(tabId);
-    await record({ e: "d", tab: tabId, by: asked && now - asked < OURS_MS ? "ebbtide" : "other" });
-  } else if (change.discarded === false) {
-    reloading.set(tabId, now);
-  }
-  if (change.status === "complete" && reloading.has(tabId)) {
-    await record({ e: "r", tab: tabId, ms: now - reloading.get(tabId) });
-    reloading.delete(tabId);
-  }
-  for (const [id, t] of ours) if (now - t > OURS_MS) ours.delete(id);
 }
 
 export async function setEnabled(value) {

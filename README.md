@@ -33,10 +33,15 @@ screen, or linked to it by opener (2×). It shrinks for tabs never viewed (0.75�
 and collapsed groups (0.5×). The total stays within 0.25× to 4×. Selecting a tab
 for under two seconds doesn't count as using it.
 
-**Memory pressure.** With the companion below, tabs go after 20 minutes idle when
-the system reports raised pressure (yellow in Activity Monitor; 30 for the working
-set), and after 10 when it is critical (red). Without it, Ebbtide cannot see
-pressure, and the popup says so.
+**When Firefox struggles.** Firefox doesn't tell extensions how much memory it
+uses, so Ebbtide watches for the signs: the page on screen responding slowly
+(needs access to pages), and, on Windows and macOS, Firefox unloading tabs itself
+because memory ran out. Either raises a "price" on keeping tabs loaded. Each tab
+bids the chance you return within the hour, learned from the gaps between your
+past visits, times how long that site takes to reload (doubled for the working
+set). Tabs bidding under the price unload early, cheapest first; the price falls
+back once things are responsive again. The minimum time and protections still
+apply. The price adjusts to each computer by itself: no thresholds to set.
 
 **Limits.** You can also cap how many tabs stay loaded. The coldest go first.
 
@@ -70,9 +75,9 @@ every tab afterwards and backs off, from 30 minutes up, from ones that refused.
 Nothing leaves your computer. There is no telemetry and no network access.
 
 - **Required**: tabs, tab groups, menus, storage, alarms, idle state, scripting.
-- **Optional, all sites**: detects unsaved input and paused media. A small script
-  notes *which* fields you typed in, not what you typed.
-- **Optional, native messaging**: talks to the memory companion.
+- **Optional, all sites**: detects unsaved input and paused media, and notices
+  slow pages. A small script notes *which* fields you typed in, not what you
+  typed, and how long the page on screen takes to respond, not what you did.
 
 **Browsing log (off unless you turn it on).** In settings you can keep a log of
 when you open, switch to, close and unload tabs, when you are away, and how long
@@ -100,18 +105,6 @@ Firefox restarts. Installing for good needs signing by
 [addons.mozilla.org](https://addons.mozilla.org/developers/) (unlisted works),
 or Developer Edition with `xpinstall.signatures.required` off.
 
-### Memory companion (optional)
-
-Extensions can't read memory use. This small Rust program can; Firefox starts it
-once a minute, and it exits after answering. macOS and Linux:
-
-```sh
-cargo install --path crates/host --locked
-ebbtide-host install
-```
-
-Then press **Connect** in settings. `ebbtide-host uninstall` unregisters it.
-
 To submit to Mozilla: `scripts/sign.sh listed` or `unlisted`. Reviewers' build
 steps are in [BUILD.md](BUILD.md).
 
@@ -126,10 +119,9 @@ cargo run --release -p ebbtide-core --example tidesim      # compares policies o
 ## Layout
 
 - `crates/core`: the policy engine. No clock, no I/O, fully unit-tested.
-  `market.rs` is an experimental policy, and `examples/tidesim.rs` compares
-  policies on synthetic or logged browsing.
+  `market.rs` prices memory from signs of strain and learns return chances;
+  `examples/tidesim.rs` compares policies on synthetic or logged browsing.
 - `crates/wasm`: JSON binding for the extension.
-- `crates/host`: the native companion.
 - `extension`: background page, popup and settings. `trace.js` is the browsing log.
 - `tests/e2e`: end-to-end tests.
 
@@ -141,6 +133,31 @@ cargo run --release -p ebbtide-core --example tidesim      # compares policies o
   extensions. Keep those tabs, or add a site rule.
 - Some Firefox versions don't dim the icons of tabs unloaded by extensions (bug 2000401).
 - Per-tab "Keep" lasts until Firefox restarts. Site rules are permanent.
+
+### Unloading when Firefox struggles: known gaps (0.2.0)
+
+- **Validated in simulation only.** The policy was tuned and compared on
+  synthetic browsing in `tidesim` and checked end to end in Firefox, but not yet
+  on real browsing logs. The lag targets (80 ms where Firefox's own unloader
+  backs it up, 30 ms where it doesn't) are reasoned estimates, not measured on
+  many machines. Turn on the browsing log and replay it to help.
+- **Learning resets when Firefox restarts.** Return habits and reload times are
+  kept in session memory, and Firefox numbers tabs afresh at each start, so the
+  "when do you come back to this tab" model only learns within one run.
+- **Linux without page access sees no strain.** Firefox's own low-memory
+  unloader is off by default on Linux, so slow pages are the only signal there,
+  and noticing them needs access to pages. Without it only the timer unloads.
+- **Discards by hand look like Firefox running short.** Unloading a tab from
+  Firefox's tab menu or another extension is indistinguishable from Firefox's own
+  low-memory unloading, and raises the price once; it eases back within minutes.
+- **A page can make itself slow.** A page on screen that busy-loops on purpose
+  raises the price, so other idle tabs unload sooner. It cannot unload protected
+  tabs or tabs inside the minimum time, and unloaded tabs reload on click.
+- **Every tab counts the same.** Extensions can't see per-tab memory, so a heavy
+  tab and a light one free "one tab" each; simulation puts the cost at about 4%
+  more reload waiting than knowing true sizes.
+- **The end-to-end lag test proves lag is measured**, while the causal link from
+  lag to unloading is proven in the unit tests (`crates/core/tests/policy.rs`).
 
 ## Sources
 

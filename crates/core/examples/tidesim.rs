@@ -23,8 +23,10 @@
 //!   about 8 ms until memory passes 85% of capacity, then grows with the
 //!   square of the excess, with noise and occasional page-load spikes.
 //! * Market sees only that delay and a noisy weight per tab in arbitrary
-//!   units (true memory × lognormal noise × an unknown scale). Today's engine
-//!   sees nothing, or, as "companion", an oracle pressure level.
+//!   units (true memory × lognormal noise × an unknown scale). The engine
+//!   runs on timers alone, or (as "engine") also gets what the extension
+//!   sends it: lag on screen while present, Firefox's own unloads, and
+//!   reload times. It weighs every tab the same.
 
 use ebbtide_core::market::{self, Bid, Habit, Price, PriceConfig, Prior};
 use ebbtide_core::*;
@@ -261,7 +263,7 @@ fn trace(seed: u64, habits: bool) -> Trace {
 #[derive(Clone, Copy)]
 enum Policy {
     Today {
-        companion: bool,
+        strain: bool,
         cap: u32,
     },
     Market {
@@ -281,6 +283,8 @@ struct Opts {
     clock: bool,
     /// With no pressure, still unload tabs idle 4 h+ with return chance < 1%.
     tidy: bool,
+    /// Every tab weighs the same, as when nothing about its memory is known.
+    uniform: bool,
 }
 
 /// Which parts of the bid are on, to see what each is worth.
@@ -312,20 +316,25 @@ impl Policy {
             scale: 1.0,
             cap: 0,
             bid: BidKind::Gaps,
-            opts: Opts { loss, clock, tidy },
+            opts: Opts {
+                loss,
+                clock,
+                tidy,
+                uniform: false,
+            },
         }
     }
     fn name(&self) -> String {
         match *self {
             Policy::Today {
-                companion: false,
+                strain: false,
                 cap: 0,
-            } => "today".into(),
+            } => "engine, timers only".into(),
             Policy::Today {
-                companion: true,
+                strain: true,
                 cap: 0,
-            } => "today + companion".into(),
-            Policy::Today { cap, .. } => format!("today + cap {cap}"),
+            } => "engine".into(),
+            Policy::Today { cap, .. } => format!("engine + cap {cap}"),
             Policy::Market {
                 scale,
                 cap,
@@ -353,6 +362,9 @@ impl Policy {
                 }
                 if opts.tidy {
                     n += " +tidy";
+                }
+                if opts.uniform {
+                    n += " +uniform";
                 }
                 n
             }
@@ -406,8 +418,8 @@ fn run(trace: &Trace, capacity: f64, policy: Policy, firefox_unloads: bool) -> M
     let mut active = trace.first_active;
 
     let settings = match policy {
-        Policy::Today { companion, cap } => Settings {
-            use_pressure: companion,
+        Policy::Today { strain, cap } => Settings {
+            use_pressure: strain,
             max_loaded: cap,
             ..Settings::default()
         },
@@ -463,7 +475,6 @@ fn run(trace: &Trace, capacity: f64, policy: Policy, firefox_unloads: bool) -> M
     // TARGET (ms) overrides the lag target, to sweep it.
 
     let mut m = Metrics::default();
-    let mut pressure = Pressure::Normal;
     let mut was_present = true;
     let mut foreign = false;
 
@@ -542,6 +553,13 @@ fn run(trace: &Trace, capacity: f64, policy: Policy, firefox_unloads: bool) -> M
                             m.habit_misses += 1.0;
                         }
                         m.wait += cost;
+                        engine.handle(
+                            Event::Reloaded {
+                                tab: *id,
+                                ms: cost * 1000.0,
+                            },
+                            now,
+                        );
                         let e = reload_seen.entry(t.spec.site).or_insert(cost);
                         *e += 0.3 * (cost - *e);
                         t.loaded = true;
@@ -604,9 +622,21 @@ fn run(trace: &Trace, capacity: f64, policy: Policy, firefox_unloads: bool) -> M
                         })
                         .collect(),
                     focused_window: Some(1),
-                    pressure,
+                    backstop: firefox_unloads,
                     ..World::default()
                 };
+                if minute.present {
+                    engine.handle(Event::Lag { ms: lag }, now);
+                }
+                if foreign {
+                    engine.handle(
+                        Event::Discarded {
+                            tab: 0,
+                            ours: false,
+                        },
+                        now,
+                    );
+                }
                 engine.plan(&world, &Trigger::Auto, &Scope::All, now).unload
             }
             Policy::Market {
@@ -640,7 +670,11 @@ fn run(trace: &Trace, capacity: f64, policy: Policy, firefox_unloads: bool) -> M
                                 }
                                 _ => 2.0,
                             },
-                            weight: mem_of(t) * t.spec.noise * scale,
+                            weight: if opts.uniform {
+                                1.0
+                            } else {
+                                mem_of(t) * t.spec.noise * scale
+                            },
                             eligible: t.spec.id != active && now - t.used >= 10 * MINUTE,
                         }
                     })
@@ -711,18 +745,6 @@ fn run(trace: &Trace, capacity: f64, policy: Policy, firefox_unloads: bool) -> M
                 },
                 now,
             );
-        }
-        if let Policy::Today {
-            companion: true, ..
-        } = policy
-        {
-            pressure = if u > 0.95 {
-                Pressure::Critical
-            } else if u > 0.8 {
-                Pressure::Elevated
-            } else {
-                Pressure::Normal
-            };
         }
     }
     m
@@ -1045,11 +1067,11 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut policies = vec![
         Policy::Today {
-            companion: false,
+            strain: false,
             cap: 0,
         },
         Policy::Today {
-            companion: true,
+            strain: true,
             cap: 0,
         },
         Policy::market(BidKind::Recency),
@@ -1057,11 +1079,21 @@ fn main() {
         Policy::gaps(true, false, false),
         Policy::gaps(true, true, false),
         Policy::gaps(true, false, true),
+        Policy::Market {
+            scale: 1.0,
+            cap: 0,
+            bid: BidKind::Gaps,
+            opts: Opts {
+                loss: true,
+                uniform: true,
+                ..Opts::default()
+            },
+        },
     ];
     if std::env::var("ABLATE").is_ok() {
         policies.extend([
             Policy::Today {
-                companion: false,
+                strain: false,
                 cap: 30,
             },
             Policy::market(BidKind::Full),
@@ -1080,6 +1112,10 @@ fn main() {
         ("market, gap model +loss", "market, gap model"),
         ("market, gap model +loss +clock", "market, gap model +loss"),
         ("market, gap model +loss +tidy", "market, gap model +loss"),
+        (
+            "market, gap model +loss +uniform",
+            "market, gap model +loss",
+        ),
     ];
 
     match args.first().map(String::as_str) {

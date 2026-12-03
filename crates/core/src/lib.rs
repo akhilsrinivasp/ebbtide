@@ -13,12 +13,12 @@ mod rules;
 mod settings;
 mod world;
 
-pub use engine::{Engine, Event, Plan, Report, Scope, State, TabReport, Trigger};
+pub use engine::{Engine, Event, Plan, Report, Scope, State, Strain, TabReport, Trigger};
 pub use level::{Level, Sweep};
 pub use protect::{Protection, Strength};
 pub use rules::{Rule, RuleAction};
 pub use settings::{Mode, Settings};
-pub use world::{Pressure, Probe, Tab, TabId, World};
+pub use world::{Probe, Tab, TabId, World};
 
 pub const MINUTE: i64 = 60_000;
 pub const HOUR: i64 = 60 * MINUTE;

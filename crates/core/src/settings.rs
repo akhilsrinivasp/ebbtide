@@ -40,11 +40,10 @@ pub struct Settings {
     pub protect_paused_media: bool,
     /// Sound stopped less than this long ago still counts.
     pub audio_grace_minutes: u32,
-    /// React to pressure reported by the native companion.
+    /// Unload sooner when Firefox shows strain: pages on screen responding
+    /// slowly, or Firefox unloading tabs itself because memory ran out. The
+    /// name is kept from when a native companion program reported memory pressure.
     pub use_pressure: bool,
-    /// Under elevated pressure, unload tabs idle this long. Under critical
-    /// pressure the minimum above is the only limit.
-    pub pressure_minutes: u32,
     pub show_badge: bool,
     pub rules: Vec<Rule>,
 }
@@ -66,7 +65,6 @@ impl Default for Settings {
             protect_paused_media: true,
             audio_grace_minutes: 1,
             use_pressure: true,
-            pressure_minutes: 20,
             show_badge: true,
             rules: Vec::new(),
         }
@@ -85,7 +83,6 @@ impl Settings {
             0.25
         };
         self.session_gap_minutes = self.session_gap_minutes.clamp(5, 24 * 60);
-        self.pressure_minutes = self.pressure_minutes.clamp(1, 24 * 60);
         self.max_loaded = self.max_loaded.min(10_000);
         self.batch = self.batch.clamp(1, 50);
         self.audio_grace_minutes = self.audio_grace_minutes.min(24 * 60);

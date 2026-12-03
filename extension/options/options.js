@@ -1,7 +1,6 @@
 import { send } from "../common.js";
 
 const WEB = { origins: ["<all_urls>"] };
-const NATIVE = { permissions: ["nativeMessaging"] };
 const $ = id => document.getElementById(id);
 const form = $("form");
 let settings;
@@ -84,20 +83,17 @@ $("web").querySelector("button").addEventListener("click", async () => {
   await browser.permissions.request(WEB);
   showAccess();
 });
-$("native").querySelector("button").addEventListener("click", async () => {
-  if (await browser.permissions.request(NATIVE)) showAccess();
-});
-
 async function showAccess() {
-  $("web").hidden = await browser.permissions.contains(WEB);
-  const native = await browser.permissions.contains(NATIVE);
-  $("native").hidden = native;
-  if (!native || !settings.usePressure) return void ($("memory").textContent = "");
-  $("memory").textContent = "Connecting…";
-  const m = await send("memory");
-  $("memory").textContent = m
-    ? `Connected. Pressure is ${m.pressure}.`
-    : "Allowed, but the companion isn't answering. Is it installed?";
+  const web = await browser.permissions.contains(WEB);
+  $("web").hidden = web;
+  const { strain } = await send("report");
+  $("strain").textContent = !settings.usePressure
+    ? ""
+    : web
+      ? "Watching the page on screen" + (strain.backstop ? " and Firefox's own unloading." : ".")
+      : strain.backstop
+        ? "Watching Firefox's own unloading. Allow access to pages, above, to also notice slow pages sooner."
+        : "Allow access to pages, above, so Ebbtide can notice slow pages. Without it, only the timer unloads tabs on this system.";
 }
 
 $("export").addEventListener("click", () => {

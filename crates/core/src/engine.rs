@@ -1,10 +1,11 @@
 use crate::clock::{Clock, Mark};
 use crate::level::{Level, Sweep};
+use crate::market::{Habit, Price, PriceConfig, Prior};
 use crate::protect::{protections, Context, Protection, Strength};
 use crate::rules::{self, RuleAction, Url};
 use crate::settings::{Mode, Settings};
-use crate::world::{Pressure, Tab, TabId, World};
-use crate::MINUTE;
+use crate::world::{Tab, TabId, World};
+use crate::{HOUR, MINUTE};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,6 +18,29 @@ const FULL_ENGAGEMENT: f64 = (10 * MINUTE) as f64;
 const BACKOFF: i64 = 30 * MINUTE;
 const MAX_BACKOFF_DOUBLINGS: u32 = 5;
 const SESSIONS_KEPT: usize = 20;
+
+// --- unloading under strain (see market.rs) ---
+
+/// Visits closer together than this are one return, not several.
+const RETURN_GAP: i64 = 30 * MINUTE;
+const HALF_LIFE: f64 = (72 * HOUR) as f64;
+/// A tab's chance of return is judged over this horizon.
+const HORIZON: f64 = HOUR as f64;
+/// How much the shared prior counts against a tab's own gaps.
+const CONCENTRATION: f64 = 2.0;
+/// Reload time assumed for a site not yet seen reloading, in ms.
+const DEFAULT_RELOAD: f64 = 2_000.0;
+const RELOAD_SITES_KEPT: usize = 500;
+/// Lag on screen the price steers toward, in ms. With Firefox's own unloader
+/// as a backstop, Ebbtide waits for clearer signs; without one it acts early.
+/// Both from simulation (examples/tidesim.rs).
+const TARGET_WITH_BACKSTOP: f64 = 80.0;
+const TARGET_ALONE: f64 = 30.0;
+/// Each pass without a lag sample, the price keeps this share: it halves in
+/// about ten minutes.
+const RELAX: f64 = 0.93;
+/// Tabs in the working set bid this much more to stay.
+const WORKING_SET_BID: f64 = 2.0;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Record {
@@ -34,6 +58,26 @@ struct Record {
     /// Set while the tab is selected: when that began, and what to go back to
     /// if it turns out to have been a glance.
     shown: Option<Shown>,
+    /// When it was used, as gaps between returns.
+    #[serde(default)]
+    habit: Habit,
+    /// A reload time, in ms, waiting to be credited to the tab's site.
+    #[serde(default)]
+    reloaded: Option<f64>,
+}
+
+/// What Ebbtide has learned for unloading under strain.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct Market {
+    price: Price,
+    prior: Prior,
+    fitted_at: i64,
+    /// Smoothed reload time per host, in ms.
+    reload: BTreeMap<String, f64>,
+    /// A lag sample waiting for the next automatic pass.
+    lag: Option<f64>,
+    /// Firefox unloaded a tab on its own since the last pass.
+    shock: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -61,6 +105,8 @@ pub struct State {
     /// Oldest first; the last one is current. Never empty.
     sessions: Vec<Session>,
     focused: Option<TabId>,
+    #[serde(default)]
+    market: Market,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -96,6 +142,21 @@ pub enum Event {
     Outcome {
         unloaded: Vec<TabId>,
         refused: Vec<TabId>,
+    },
+    /// Input delay in the page on screen over the last minute, in ms.
+    Lag {
+        ms: f64,
+    },
+    /// A tab was unloaded. Unless `ours`, Firefox unloaded it, usually because
+    /// memory ran out; a person unloading it by hand looks the same.
+    Discarded {
+        tab: TabId,
+        ours: bool,
+    },
+    /// An unloaded tab finished loading again, `ms` after it started.
+    Reloaded {
+        tab: TabId,
+        ms: f64,
     },
 }
 
@@ -144,8 +205,14 @@ pub struct TabReport {
     /// Weighted milliseconds since use.
     pub idle: f64,
     pub allowance: f64,
-    /// Milliseconds of use until the timer takes it, at the current pressure.
+    /// Milliseconds of use until the timer takes it.
     pub due_in: f64,
+    /// Chance it is used again within the hour, from its own gaps between
+    /// returns.
+    pub return_chance: f64,
+    /// Firefox is under strain, and keeping this tab is worth less than the
+    /// memory it holds: the next automatic pass takes it.
+    pub priced_out: bool,
     pub used_at: i64,
     pub session: u32,
     pub revisits: u32,
@@ -156,6 +223,12 @@ pub struct TabReport {
     pub host: String,
     #[serde(skip)]
     floor: f64,
+    /// Expected reload wait saved by keeping it: return chance × reload time.
+    #[serde(skip)]
+    value: f64,
+    /// A site rule names its own time, which strain does not shorten.
+    #[serde(skip)]
+    timed_rule: bool,
     #[serde(skip)]
     window: i64,
     #[serde(skip)]
@@ -176,11 +249,25 @@ pub struct Report {
     pub tabs: Vec<TabReport>,
     pub loaded: usize,
     pub unloaded: usize,
-    pub pressure: Pressure,
+    pub strain: Strain,
     /// How many tabs a sweep of depth 1 to 5 would unload.
     pub sweeps: [usize; 5],
     /// Newest first. Id 0 stands for anything before the oldest one kept.
     pub sessions: Vec<Session>,
+}
+
+/// How strained Firefox looks, and what that is doing.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Strain {
+    /// The price of memory; 0 when there is no strain.
+    pub price: f64,
+    /// Smoothed input delay on screen, in ms, if any page has reported one.
+    pub lag: Option<f64>,
+    /// Tabs the next automatic pass takes because of strain.
+    pub priced_out: usize,
+    /// Firefox's own low-memory unloader is there to fall back on.
+    pub backstop: bool,
 }
 
 pub struct Engine {
@@ -222,6 +309,7 @@ impl Engine {
                     }],
                 },
                 focused: None,
+                market: Market::default(),
             });
         Engine { settings, state }
     }
@@ -285,6 +373,24 @@ impl Engine {
                 r.mark = mark;
                 r.used_at = now;
             }
+            Event::Lag { ms } => {
+                if ms.is_finite() {
+                    self.state.market.lag = Some(ms.clamp(0.0, 10_000.0));
+                }
+            }
+            Event::Discarded { ours, .. } => {
+                if !ours {
+                    self.state.market.shock = true;
+                }
+            }
+            Event::Reloaded { tab, ms } => {
+                if let (true, Some(r)) = (
+                    ms.is_finite() && ms >= 0.0,
+                    self.state.records.get_mut(&tab),
+                ) {
+                    r.reloaded = Some(ms.min(120_000.0));
+                }
+            }
             Event::Outcome { unloaded, refused } => {
                 for id in unloaded {
                     let r = self.record(id, now);
@@ -314,10 +420,16 @@ impl Engine {
         ]
         .map(|depth| sweep(&tabs, depth, &Scope::All).len());
         let unloaded = tabs.iter().filter(|t| t.level == Level::Unloaded).count();
+        let price = &self.state.market.price;
         Report {
             loaded: tabs.len() - unloaded,
             unloaded,
-            pressure: world.pressure,
+            strain: Strain {
+                price: price.mu,
+                lag: price.lag,
+                priced_out: tabs.iter().filter(|t| t.priced_out).count(),
+                backstop: world.backstop,
+            },
             sweeps,
             sessions: self.state.sessions.iter().rev().cloned().collect(),
             tabs,
@@ -327,7 +439,13 @@ impl Engine {
     /// Decides what to unload.
     pub fn plan(&mut self, world: &World, trigger: &Trigger, scope: &Scope, now: i64) -> Plan {
         self.sync(world, now);
-        let tabs = self.grade(world, now);
+        let mut tabs = self.grade(world, now);
+        if matches!(trigger, Trigger::Auto) {
+            self.reprice(&tabs, world, now);
+            for t in &mut tabs {
+                t.priced_out = self.priced(t);
+            }
+        }
         let unload = match trigger {
             Trigger::Sweep { depth } => sweep(&tabs, *depth, scope),
             Trigger::Auto => self.auto(&tabs),
@@ -349,14 +467,68 @@ impl Engine {
             0 => 0,
             max => loaded.saturating_sub(max),
         };
-        // Due tabs first, then the coldest others if still over budget.
+        // Due tabs first, then those strain prices out, least valuable first,
+        // then the coldest others if still over budget.
         let (due, others): (Vec<_>, Vec<_>) = candidates.into_iter().partition(|t| t.due_in <= 0.0);
-        let extra = over_budget.saturating_sub(due.len());
+        let (mut priced, rest): (Vec<_>, Vec<_>) = others.into_iter().partition(|t| t.priced_out);
+        priced.sort_by(|a, b| a.value.total_cmp(&b.value).then(a.id.cmp(&b.id)));
+        let extra = over_budget.saturating_sub(due.len() + priced.len());
         due.into_iter()
-            .chain(others.into_iter().take(extra))
+            .chain(priced)
+            .chain(rest.into_iter().take(extra))
             .take(s.batch as usize)
             .map(|t| t.id)
             .collect()
+    }
+
+    // --- strain ---
+
+    /// A tab the timer could take now, were it due.
+    fn eligible(&self, t: &TabReport) -> bool {
+        !matches!(t.level, Level::Active | Level::Unloaded)
+            && !t.blocked(false)
+            && t.idle >= t.floor
+            && !t.timed_rule
+    }
+
+    /// Keeping it is worth less than the memory it holds. Every tab weighs
+    /// the same: Firefox says nothing about one tab's memory.
+    fn priced(&self, t: &TabReport) -> bool {
+        let s = &self.settings;
+        let mu = self.state.market.price.mu;
+        s.use_pressure && s.mode != Mode::Off && mu > 0.0 && self.eligible(t) && t.value <= mu
+    }
+
+    /// Updates the price of memory from what was seen since the last pass.
+    fn reprice(&mut self, tabs: &[TabReport], world: &World, now: i64) {
+        let cheapest = tabs
+            .iter()
+            .filter(|t| self.eligible(t))
+            .map(|t| t.value)
+            .min_by(f64::total_cmp);
+        if now - self.state.market.fitted_at >= HOUR {
+            let habits: Vec<Habit> = self.state.records.values().map(|r| r.habit).collect();
+            if let Some(p) = Prior::fit(&habits, now, HALF_LIFE) {
+                self.state.market.prior = p;
+            }
+            self.state.market.fitted_at = now;
+        }
+        let m = &mut self.state.market;
+        let config = PriceConfig {
+            target: if world.backstop {
+                TARGET_WITH_BACKSTOP
+            } else {
+                TARGET_ALONE
+            },
+            ..PriceConfig::default()
+        };
+        match m.lag.take() {
+            Some(lag) => m.price.update(lag, cheapest, &config),
+            None => m.price.relax(RELAX),
+        }
+        if std::mem::take(&mut m.shock) {
+            m.price.browser_unloaded(cheapest, &config);
+        }
     }
 
     // --- tracking ---
@@ -410,6 +582,8 @@ impl Engine {
             refusals: 0,
             retry_at: 0,
             shown: None,
+            habit: Habit::new(now),
+            reloaded: None,
         })
     }
 
@@ -446,8 +620,11 @@ impl Engine {
                 r.viewed = s.viewed;
             }
             shown => {
-                if shown.is_some_and(|s| s.viewed) {
+                if shown.as_ref().is_some_and(|s| s.viewed) {
                     r.revisits += 1;
+                }
+                if shown.is_some() {
+                    r.habit.visit(now, HALF_LIFE, RETURN_GAP);
                 }
                 r.mark = mark;
                 r.used_at = now;
@@ -484,7 +661,32 @@ impl Engine {
             if tab.audible {
                 self.record(tab.id, now).audible_at = Some(now);
             }
+            if let Some(ms) = self
+                .state
+                .records
+                .get_mut(&tab.id)
+                .and_then(|r| r.reloaded.take())
+            {
+                // Private sites are not remembered, even in memory.
+                if !tab.incognito {
+                    self.learn_reload(&Url::parse(&tab.url).host, ms);
+                }
+            }
         }
+    }
+
+    fn learn_reload(&mut self, host: &str, ms: f64) {
+        if host.is_empty() {
+            return;
+        }
+        let reload = &mut self.state.market.reload;
+        if !reload.contains_key(host) && reload.len() >= RELOAD_SITES_KEPT {
+            if let Some(k) = reload.keys().next().cloned() {
+                reload.remove(&k);
+            }
+        }
+        let e = reload.entry(host.to_string()).or_insert(ms);
+        *e += 0.3 * (ms - *e);
     }
 
     /// Starts tracking a tab that was open before we were.
@@ -502,6 +704,8 @@ impl Engine {
         r.mark = mark;
         r.used_at = used_at;
         r.session = session;
+        r.habit = Habit::new(used_at);
+        r.habit.visit(used_at, HALF_LIFE, RETURN_GAP);
     }
 
     // --- grading ---
@@ -509,11 +713,15 @@ impl Engine {
     fn grade(&self, world: &World, now: i64) -> Vec<TabReport> {
         let on_screen = on_screen(world);
         let working = working_set(world);
-        world
+        let mut tabs: Vec<TabReport> = world
             .tabs
             .iter()
             .map(|t| self.grade_tab(t, world, &on_screen, &working, now))
-            .collect()
+            .collect();
+        for t in &mut tabs {
+            t.priced_out = self.priced(t);
+        }
+        tabs
     }
 
     fn grade_tab(
@@ -570,14 +778,25 @@ impl Engine {
             in_backoff: now < r.retry_at,
             rule,
         };
+        let market = &self.state.market;
+        let return_chance = r
+            .habit
+            .p_return_gaps(market.prior, HORIZON, now, CONCENTRATION);
+        let reload = market
+            .reload
+            .get(&url.host)
+            .copied()
+            .unwrap_or(DEFAULT_RELOAD);
+        let bid = if working_set { WORKING_SET_BID } else { 1.0 };
         TabReport {
             id: tab.id,
             level,
             ratio,
             idle,
             allowance,
-            due_in: (self.limit(allowance, floor, working_set, rule, world.pressure) - idle)
-                .max(0.0),
+            due_in: (allowance.max(floor) - idle).max(0.0),
+            return_chance,
+            priced_out: false,
             used_at: r.used_at,
             session: r.session,
             revisits: r.revisits,
@@ -587,34 +806,11 @@ impl Engine {
             protections: protections(tab, &url, &cx, s),
             host: url.host,
             floor,
+            value: return_chance * reload * bid,
+            timed_rule: matches!(rule, Some(RuleAction::After { .. })),
             window: tab.window_id,
             group: tab.group(),
         }
-    }
-
-    /// Idle time at which the timer takes a tab. Memory pressure brings it
-    /// forward, but never inside the floor, and never against a site's own time.
-    fn limit(
-        &self,
-        allowance: f64,
-        floor: f64,
-        working_set: bool,
-        rule: Option<&RuleAction>,
-        pressure: Pressure,
-    ) -> f64 {
-        let limit = allowance.max(floor);
-        if !self.settings.use_pressure || matches!(rule, Some(RuleAction::After { .. })) {
-            return limit;
-        }
-        let pressed = match pressure {
-            Pressure::Normal => return limit,
-            Pressure::Elevated => {
-                let working = if working_set { 1.5 } else { 1.0 };
-                (self.settings.pressure_minutes as i64 * MINUTE) as f64 * working
-            }
-            Pressure::Critical => 0.0,
-        };
-        limit.min(pressed.max(floor))
     }
 
     /// How much longer or shorter than the mode's allowance this tab gets.

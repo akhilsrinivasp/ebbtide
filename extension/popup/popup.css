@@ -13,7 +13,7 @@ section { border-top: 1px solid var(--line); background: var(--panel); }
 .top .plain { margin-right: -9px; }
 #strip { display: flex; gap: 2px; height: 10px; margin: 8px 0 6px; border-radius: 5px; overflow: hidden; background: var(--line); }
 #strip span { background: var(--c); min-width: 3px; }
-#memory.alert { color: var(--warn); }
+#strain.alert { color: var(--warn); }
 #scope { flex: 1; min-width: 0; }
 #depths { display: grid; grid-template-columns: repeat(5, 1fr); margin: 10px 0 6px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 #depths button { border: 0; border-radius: 0; background: none; padding: 7px 0 6px; line-height: 1.25; }

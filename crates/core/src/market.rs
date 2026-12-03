@@ -104,6 +104,12 @@ pub struct Habit {
     gap_count: u32,
 }
 
+impl Default for Habit {
+    fn default() -> Self {
+        Habit::new(0)
+    }
+}
+
 impl Habit {
     pub fn new(now: i64) -> Self {
         Habit {
@@ -256,6 +262,15 @@ impl Price {
         }
         self.mu *= (c.gain * err.clamp(-1.0, 2.0)).exp();
         if self.mu < f64::MIN_POSITIVE {
+            self.mu = 0.0;
+        }
+    }
+
+    /// No sign either way this tick, as when nothing measures lag: the price
+    /// eases off by `factor`, so a single alarm does not last.
+    pub fn relax(&mut self, factor: f64) {
+        self.mu *= factor;
+        if self.mu < 1e-9 {
             self.mu = 0.0;
         }
     }
