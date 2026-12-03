@@ -61,11 +61,10 @@ function renderStrain() {
   // Without page access or Firefox's own unloader, strain can't be seen. Say so.
   $("connect").hidden = !on || report.formAccess || s.backstop;
   $("connect").textContent = "Allow access to pages to notice slowdowns";
-  $("strain").hidden = !on || s.price <= 0;
-  $("strain").classList.toggle("alert", s.price > 0);
-  $("strain").textContent = s.pricedOut
-    ? `Firefox is struggling: unloading ${plural(s.pricedOut, "tab")} you're least likely to need`
-    : "Firefox is struggling";
+  // The price eases off slowly after a slowdown; speak only while it bites.
+  $("strain").hidden = !on || !s.pricedOut;
+  $("strain").classList.add("alert");
+  $("strain").textContent = `Firefox is struggling: unloading ${plural(s.pricedOut, "tab")} you're least likely to need`;
 }
 
 const sessionName = (id, i) =>

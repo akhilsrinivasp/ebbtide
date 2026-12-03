@@ -1,5 +1,5 @@
 blank_issues_enabled: true
 contact_links:
-  - name: Known gaps
+  - name: Known limits
     url: https://github.com/akhilsrinivasp/ebbtide#limits
-    about: What this release doesn't do yet. Check here first.
+    about: What Firefox doesn't let extensions do. Check here first.
