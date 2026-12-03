@@ -1,26 +1,22 @@
 # Ebbtide
 
-**Tab unloading for Firefox that learns how you browse.** Ebbtide grades every
-tab by how you actually use it and unloads the ones you've left behind. When
-Firefox starts to struggle, it unloads sooner, starting with the tabs you're
-least likely to come back to.
-
+Ebbtide is a Firefox extension that unloads the tabs you've stopped using. It
+grades each tab by how you actually use it, and when Firefox starts to struggle
+it unloads earlier, beginning with the tabs you're least likely to come back to.
 Unloaded tabs stay in the tab strip and reload when you click them.
 
-- **Judges tabs by use, not just age.** Revisits, time spent reading, sessions,
-  tab groups and the tab on screen all count.
-- **Notices when Firefox struggles, with no helper program.** Firefox doesn't
-  tell extensions how much memory it uses, so Ebbtide watches for the signs
-  instead and adjusts to each computer by itself. No thresholds to set.
-- **Careful.** It never touches tabs playing sound, on a call, with unsaved
-  input, or on sites you keep.
-- **Private.** Nothing leaves your computer. No telemetry, no network access.
+Firefox doesn't let extensions see memory use, so Ebbtide doesn't try to. It
+watches for lag instead and learns how often you return to each tab. That means
+there's no helper program to install and no memory thresholds to tune.
 
-The engine is written in Rust and compiled to WebAssembly; a thin JavaScript
-layer talks to Firefox.
+Tabs that are playing sound, on a call, holding unsaved input, or on sites you
+keep are never touched. Nothing leaves your computer.
 
-> **Status: 0.2.1, work in progress.** The way Ebbtide reacts when Firefox
-> struggles is new in this release and so far tested on simulated browsing.
+The engine is written in Rust and compiled to WebAssembly, with a thin
+JavaScript layer that talks to Firefox.
+
+> Version 0.2.1 is a work in progress. The lag-based unloading is new in this
+> release and so far has only been tested on simulated browsing.
 > [Real browsing logs](https://github.com/akhilsrinivasp/ebbtide/issues/1) are
 > the most useful thing you can contribute.
 
@@ -28,8 +24,8 @@ layer talks to Firefox.
 
 ### Levels
 
-Each background tab has an *allowance* of idle time. How much of it the tab has
-used sets its level:
+Each background tab gets an *allowance* of idle time, and the share of it the
+tab has used up sets its level.
 
 | Level | Allowance used | |
 |---|---|---|
@@ -42,128 +38,148 @@ used sets its level:
 
 ### The allowance
 
-- **Timing mode.** Gentle, Balanced and Maximum start from 6, 4 and 2 hours,
-  like Chrome's Memory Saver. Custom is whatever you set.
-- **Time away counts less.** Time away from the computer, or asleep, counts at a
-  quarter, so lunch doesn't empty your window.
-- **Sessions.** Thirty minutes without browsing starts a new session. Tabs used
-  in the current session last 1.5× longer, tabs from the one before get the
-  normal allowance, and each older session shortens it by 0.6×.
-- **Activity.** Revisits stretch the allowance (up to 2×), and so does time spent
-  viewing (up to 1.5×) and being in the *working set*: the same tab group as the
-  tab on screen, or opened from it (2×). Tabs never viewed get 0.75×, collapsed
-  groups 0.5×. The total stays between 0.25× and 4×. Selecting a tab for under
-  two seconds doesn't count as using it.
-- **Cap.** Optionally, cap how many tabs stay loaded. The coldest go first.
+Gentle, Balanced and Maximum start from 6, 4 and 2 hours, the same as Chrome's
+Memory Saver. Custom uses whatever you set. Time away from the computer or
+asleep counts at a quarter, so a lunch break doesn't empty your window.
+
+Thirty minutes without browsing starts a new session. Tabs used in the current
+session get 1.5× the allowance, tabs from the previous session get 1×, and each
+older session multiplies it by 0.6.
+
+The allowance then stretches or shrinks with how you use the tab.
+
+- Revisits stretch it up to 2×, and time spent viewing up to 1.5×.
+- Tabs in the *working set* (the same tab group as the tab on screen, or opened
+  from it) get 2×.
+- Tabs you never looked at get 0.75×, and tabs in collapsed groups 0.5×.
+- The combined multiplier is clamped between 0.25× and 4×.
+- Selecting a tab for less than two seconds doesn't count as using it.
+
+You can also cap how many tabs stay loaded, in which case the coldest go first.
 
 ### When Firefox struggles
 
-Firefox doesn't tell extensions how much memory it uses, so Ebbtide watches for
-two signs instead:
+Since extensions can't read memory use, Ebbtide looks for two symptoms of
+memory running short.
 
-1. **The page on screen responding slowly:** timers firing late, and clicks and
-   key presses waiting to be handled. This needs access to pages.
-2. **Firefox unloading tabs itself** because memory ran out. Firefox does this
-   on Windows and macOS.
+1. The page on screen responds slowly. Ebbtide measures how late timers fire and
+   how long clicks and key presses wait before the page handles them (Event
+   Timing). This needs access to pages.
+2. Firefox unloads tabs itself because memory ran out. Firefox does this on
+   Windows and macOS, and any unload Ebbtide didn't ask for is taken as a sign.
 
-Either sign raises a *price* on keeping tabs loaded. Each tab bids to stay
-loaded: the chance you'll come back to it within the hour (learned from the gaps
-between your past visits) times how long that site takes to reload (doubled for
-the working set). Tabs that bid less than the price unload early, the cheapest
-first, and the price eases off once pages respond normally again.
+These drive a *shadow price* on keeping tabs loaded, in the sense of Kelly's
+network pricing. Lag above the target pushes the price up multiplicatively, lag
+below it brings the price down, and with no signal it decays slowly. The target
+is 80 ms where Firefox's own unloader is there as a backstop (Windows, macOS)
+and 30 ms where it isn't (Linux).
 
-Because the price follows how Firefox responds rather than fixed memory
-thresholds, nothing needs tuning per computer; in simulation the same settings
-held up on both the 6 GB and 24 GB machines it models. The minimum idle time and
+Each tab bids to stay loaded with
+
+    bid = P(you return within the hour) × reload time × 2 if in the working set
+
+P comes from a Bayesian (Dirichlet process) model of the gaps between your past
+visits to that tab, and reload time is measured per site. Tabs whose bid falls
+below the price unload early, lowest bid first, which is the GreedyDual-Size
+rule from web caching.
+
+Because the price is driven by how Firefox responds rather than by fixed memory
+thresholds, the same settings work on any machine. In simulation they held up on
+both the 6 GB and 24 GB machines the simulator models. The minimum idle time and
 every protection still apply, and you can turn this off in settings.
 
 ## Using it
 
-The popup unloads by depth, across all windows, one window or one session:
+The popup unloads by depth, across all windows, one window or one session.
 
-1. **Skim**: stale tabs
-2. **Ebb**: cold and stale
-3. **Low tide**: cool and colder (Alt+Shift+E)
-4. **Drain**: every unprotected background tab
-5. **Seabed**: also pinned tabs, PDFs and paused media
+1. **Skim** unloads stale tabs.
+2. **Ebb** unloads cold and stale tabs.
+3. **Low tide** unloads cool tabs and colder (Alt+Shift+E).
+4. **Drain** unloads every unprotected background tab.
+5. **Seabed** also takes pinned tabs, PDFs and paused media.
 
-Alt+Shift+U unloads the current tab, and the tab context menu has more. The
-popup can reload the last batch it unloaded.
+Alt+Shift+U unloads the current tab, and the tab context menu has more options.
+The popup can reload the last batch it unloaded.
 
 ## What's protected
 
-**Never unloaded:** tabs on screen, playing sound, using the camera, microphone
-or screen, or in private windows; tabs and sites you keep; tabs with unsaved
-input; and pages that would ask before leaving.
+Ebbtide never unloads tabs that are on screen, playing sound, using the camera,
+microphone or screen, or in private windows. It also leaves alone tabs and sites
+you've chosen to keep, tabs with unsaved input, and pages that would ask before
+leaving.
 
-**Only by Seabed or by hand:** pinned tabs, tabs that just stopped playing,
-media paused partway, PDFs, tabs asking for attention, and tabs still loading.
+Pinned tabs, tabs that just stopped playing, media paused partway, PDFs, tabs
+asking for attention and tabs still loading are only unloaded by Seabed or by
+hand.
 
 Firefox's `tabs.discard()` reports success even when it declines, so Ebbtide
-checks every tab afterwards and backs off from ones that refused (from 30
-minutes up).
+checks every tab afterwards and backs off from ones that refused, starting at
+30 minutes.
 
 ## Privacy and permissions
 
 Nothing leaves your computer. There is no telemetry and no network access.
 
-- **Required:** tabs, tab groups, menus, storage, alarms, idle state, scripting.
-- **Optional, access to all sites:** finds unsaved input and paused media, and
-  notices slow pages. A small script notes *which* fields you typed in, never
-  what you typed, and how long the page on screen takes to respond, never what
-  you did there.
+The required permissions are tabs, tab groups, menus, storage, alarms, idle state
+and scripting.
 
-**Browsing log (off unless you turn it on).** Settings can keep a log of when
-you open, switch to, close and unload tabs, when you're away, and how long
-reloads take, for testing unloading policies on real browsing. Sites are stored
-as codes: a hash of the host name with a random secret that stays in the
-browser. No addresses, titles or page content, and nothing from private windows.
-The log stays in Firefox until you export it, and deleting it deletes the secret
-too.
+Access to all sites is optional. With it, Ebbtide can find unsaved input and
+paused media and notice slow pages. A small script records *which* fields you
+typed in but never what you typed, and how long the page on screen takes to
+respond but never what you did there.
+
+Settings also has a browsing log, off unless you turn it on. It records when you
+open, switch to, close and unload tabs, when you're away, and how long reloads
+take, so unloading policies can be tested on real browsing. Sites are stored as
+codes, a hash of the host name with a random secret that never leaves the
+browser. It stores no addresses, titles or page content, and nothing from
+private windows. The log stays in Firefox until you export it, and deleting it
+deletes the secret too.
 
 ## Build and run
 
-Needs Rust 1.87+ with the `wasm32-unknown-unknown` target:
+You'll need Rust 1.87 or later with the `wasm32-unknown-unknown` target.
 
 ```sh
 cargo install wasm-bindgen-cli --version 0.2.106 --locked
 ./scripts/build.sh
 ```
 
-Open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**
-and pick `dist/extension/manifest.json`. Temporary add-ons last until Firefox
-restarts; to keep it, sign it at
-[addons.mozilla.org](https://addons.mozilla.org/developers/) (unlisted works) or
-use Developer Edition with `xpinstall.signatures.required` off.
+Then open `about:debugging#/runtime/this-firefox`, choose **Load Temporary
+Add-on** and pick `dist/extension/manifest.json`. Temporary add-ons are removed
+when Firefox restarts. To keep it installed, sign it at
+[addons.mozilla.org](https://addons.mozilla.org/developers/) (unlisted is fine)
+or use Developer Edition with `xpinstall.signatures.required` turned off.
 
-Testing, the policy simulator and the code layout are in
-[CONTRIBUTING.md](CONTRIBUTING.md). Reviewers' build steps are in
-[BUILD.md](BUILD.md); `scripts/sign.sh listed|unlisted` submits to Mozilla.
+Testing, the policy simulator and the code layout are covered in
+[CONTRIBUTING.md](CONTRIBUTING.md). The build steps for Mozilla's reviewers are
+in [BUILD.md](BUILD.md), and `scripts/sign.sh listed|unlisted` submits a build.
 
 ## Limits
 
-- Unloading is the only lever Firefox gives extensions; there is no way to
-  freeze a tab. Levels choose *which* tabs unload, not how deeply.
-- Muted Picture-in-Picture and receive-only WebRTC without sound are invisible
-  to extensions. Keep those tabs, or add a site rule.
+- Unloading is the only thing Firefox lets extensions do to a tab. There's no
+  way to freeze one, so levels decide *which* tabs unload, not how deeply.
+- Extensions can't see muted Picture-in-Picture or receive-only WebRTC without
+  sound. Keep those tabs or add a site rule for them.
 - Some Firefox versions don't dim the icons of tabs unloaded by extensions
   (bug 2000401).
-- "Keep" on a single tab lasts until Firefox restarts; site rules are permanent.
+- Keeping a single tab lasts until Firefox restarts. Site rules are permanent.
 
-Known gaps in how Ebbtide reacts when Firefox struggles, and ideas for closing
-them, are [open issues](https://github.com/akhilsrinivasp/ebbtide/issues).
+Known gaps in the lag-based unloading, and ideas for fixing them, are tracked as
+[open issues](https://github.com/akhilsrinivasp/ebbtide/issues).
 
 ## Sources
 
-- Chromium [`memory_saver_mode_policy.cc`](https://source.chromium.org/chromium/chromium/src/+/main:chrome/browser/performance_manager/policies/memory_saver_mode_policy.cc) (timings, revisit caps) and [`discard_eligibility_policy.cc`](https://source.chromium.org/chromium/chromium/src/+/main:chrome/browser/performance_manager/policies/discard_eligibility_policy.cc) (protections)
-- Firefox [`TabUnloader.sys.mjs`](https://searchfox.org/firefox-main/source/browser/components/tabbrowser/TabUnloader.sys.mjs) (10-minute minimum, never-unload list) and its [documentation](https://firefox-source-docs.mozilla.org/browser/tabunloader/)
-- Pricing and bidding: Kelly, Maulloo and Tan, "Rate control for communication networks: shadow prices, proportional fairness and stability" (1998); Cao and Irani, "Cost-aware WWW proxy caching algorithms" (1997)
+- Chromium's [`memory_saver_mode_policy.cc`](https://source.chromium.org/chromium/chromium/src/+/main:chrome/browser/performance_manager/policies/memory_saver_mode_policy.cc) (timings, revisit caps) and [`discard_eligibility_policy.cc`](https://source.chromium.org/chromium/chromium/src/+/main:chrome/browser/performance_manager/policies/discard_eligibility_policy.cc) (protections)
+- Firefox's [`TabUnloader.sys.mjs`](https://searchfox.org/firefox-main/source/browser/components/tabbrowser/TabUnloader.sys.mjs) (10-minute minimum, never-unload list) and its [documentation](https://firefox-source-docs.mozilla.org/browser/tabunloader/)
+- Kelly, Maulloo and Tan, "Rate control for communication networks: shadow prices, proportional fairness and stability" (1998), for the price
+- Cao and Irani, "Cost-aware WWW proxy caching algorithms" (1997), for the unloading order
 
-Reimplemented from observed behaviour; no code was copied.
+Ebbtide reimplements these ideas from scratch, and no code was copied.
 
 ## Contributing
 
-Bug reports, browsing logs and pull requests are welcome. See
+Bug reports, browsing logs and pull requests are all welcome. See
 [CONTRIBUTING.md](CONTRIBUTING.md) and the issues marked
 [good first issue](https://github.com/akhilsrinivasp/ebbtide/labels/good%20first%20issue).
 
